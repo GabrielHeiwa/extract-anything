@@ -131,7 +131,7 @@ export default function SourceDetailPage() {
             {typeof meta.device === "string" && <span>whisper: {String(meta.model)} ({meta.device})</span>}
             {typeof meta.processing_seconds === "number" && <span>convertido em {meta.processing_seconds}s</span>}
           </div>
-          {source.error && <p className="mt-1 text-sm text-red-600">{source.error}</p>}
+          {source.error && <p className="mt-1 text-sm text-fault">{source.error}</p>}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {data.runs.length > 0 && (
@@ -153,7 +153,7 @@ export default function SourceDetailPage() {
       </div>
 
       <ErrorBox message={actionError} />
-      {message && <p className="text-sm text-emerald-600">{message}</p>}
+      {message && <p className="text-sm text-ok">{message}</p>}
 
       {run && (
         <div className="muted flex flex-wrap gap-3 text-xs">
@@ -172,9 +172,9 @@ export default function SourceDetailPage() {
               </span>
             </>
           )}
-          {run.error && <span className="text-red-600">{run.error}</span>}
+          {run.error && <span className="text-fault">{run.error}</span>}
           {run.warnings.map((w) => (
-            <span key={w} className="text-amber-600">
+            <span key={w} className="text-warn">
               {w}
             </span>
           ))}

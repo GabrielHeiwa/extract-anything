@@ -147,7 +147,7 @@ export default function SourcesPage() {
       </div>
 
       <ErrorBox message={error} />
-      {notice && <p className="text-sm text-emerald-600">{notice}</p>}
+      {notice && <p className="text-sm text-ok">{notice}</p>}
 
       <Card
         title={
@@ -205,7 +205,7 @@ export default function SourcesPage() {
                       {s.name}
                     </Link>
                     {s.kind === "web" && s.name !== s.origin && <div className="muted truncate text-xs">{s.origin}</div>}
-                    {s.error && <div className="text-xs text-red-600">{s.error}</div>}
+                    {s.error && <div className="text-xs text-fault">{s.error}</div>}
                   </td>
                   <td>
                     <Badge>{KIND_LABEL[s.kind]}</Badge> <span className="muted text-xs">{formatBytes(s.size)}</span>
