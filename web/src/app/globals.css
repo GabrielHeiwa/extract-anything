@@ -122,7 +122,6 @@ body {
 }
 
 .input {
-  width: 100%;
   border: 1px solid var(--border);
   background: var(--panel);
   color: var(--text);
@@ -249,4 +248,103 @@ table.grid-table th {
   border-color: var(--fault-text);
   padding: 8px 12px;
   margin-bottom: 12px;
+}
+
+/* Em camada, para que utilitários como w-auto/w-28 possam sobrescrever a largura. */
+@layer components {
+  .input {
+    width: 100%;
+  }
+}
+
+/* ---- editor visual do questionário ---- */
+.question {
+  --indent: 8px;
+}
+@media (min-width: 640px) {
+  .question {
+    --indent: 20px;
+  }
+}
+input[type="checkbox"],
+input[type="radio"] {
+  accent-color: var(--accent-strong);
+}
+.btn-sm {
+  padding: 3px 10px;
+  font-size: 13px;
+}
+.btn-icon {
+  padding: 5px;
+  color: var(--muted);
+}
+.btn-icon:hover:not(:disabled) {
+  color: var(--text);
+}
+.btn-icon.btn-danger:hover:not(:disabled) {
+  color: var(--fault-text);
+}
+.kind-option {
+  justify-content: flex-start;
+  padding: 6px 10px;
+  text-align: left;
+}
+.kind-option[aria-checked="true"] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--panel));
+  font-weight: 600;
+}
+.kind-option:disabled[aria-checked="true"] {
+  opacity: 1;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  border: 1px solid var(--border);
+  border-radius: 9999px;
+  padding: 2px 4px 2px 10px;
+  font-size: 13px;
+}
+.chip-remove {
+  display: inline-flex;
+  border-radius: 9999px;
+  padding: 3px;
+  color: var(--muted);
+}
+.chip-remove:hover {
+  color: var(--fault-text);
+  background: color-mix(in srgb, var(--fault-text) 10%, transparent);
+}
+.question {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+  transition: border-color 120ms ease-out;
+}
+.question[data-open] {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+}
+.question-head {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: flex-start;
+  gap: 6px;
+  border-radius: 6px;
+  padding: 2px;
+  cursor: pointer;
+}
+.question-chevron {
+  color: var(--muted);
+  transition: transform 150ms ease-out;
+}
+.question-head[aria-expanded="true"] .question-chevron {
+  transform: rotate(90deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .question,
+  .question-chevron {
+    transition: none;
+  }
 }
