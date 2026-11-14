@@ -1,0 +1,32 @@
+# Ainda não testado: este ambiente de desenvolvimento não tinha Docker.
+# GPU no container exige o NVIDIA Container Toolkit no host.
+services:
+  ingest:
+    build: ./ingest
+    environment:
+      WHISPER_MODEL: ${WHISPER_MODEL:-large-v3-turbo}
+      WHISPER_DEVICE: ${WHISPER_DEVICE:-cuda}
+    volumes:
+      - models:/models
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+  web:
+    build: ./web
+    depends_on: [ingest]
+    env_file: ./web/.env
+    environment:
+      INGEST_URL: http://ingest:8001
+      DATA_DIR: /data
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./data:/data
+
+volumes:
+  models:

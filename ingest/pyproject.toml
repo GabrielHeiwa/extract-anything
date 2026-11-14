@@ -1,0 +1,33 @@
+[project]
+name = "extract-anything-ingest"
+version = "0.1.0"
+description = "Normaliza PDF, Office, áudio, vídeo e sites em texto segmentado para o extract-anything"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "fastapi>=0.115",
+  "uvicorn[standard]>=0.32",
+  "python-multipart>=0.0.20",
+  "docling>=2.40",
+  "faster-whisper>=1.1.1",
+  "ctranslate2>=4.6",
+  # faster-whisper 1.2 chama av.open(metadata_errors=...), removido em versões novas do PyAV.
+  "av>=11,<14",
+  "httpx>=0.28",
+  "trafilatura>=2.0",
+  # PyTorch com CUDA 12.8 (necessário para GPUs Blackwell / RTX 50xx).
+  # Traz junto nvidia-cublas-cu12 e nvidia-cudnn-cu12, que o CTranslate2 (Whisper) reaproveita.
+  "torch>=2.7",
+  "torchvision>=0.22",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cu128" }]
+torchvision = [{ index = "pytorch-cu128" }]
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
