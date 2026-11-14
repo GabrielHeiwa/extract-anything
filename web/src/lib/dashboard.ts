@@ -2,6 +2,7 @@
 import { db, parseJson } from "./db";
 import type { Question } from "./questionnaire";
 import { getVersion, latestDoneRuns, listSources, loadQuestionnaire } from "./repo";
+import { countReview } from "./review";
 import type { AnswerRow, JSONSchema } from "./types";
 
 export type WidgetKind = "category" | "boolean" | "number" | "date" | "multi" | "text" | "table";
@@ -136,7 +137,7 @@ export function dashboardData(projectId: string, versionId: string) {
       pendingRuns: pending.n,
       sourceStatus,
       tokens,
-      lowConfidence: answers.filter((a) => a.status === "answered" && a.confidence === "low" && !a.reviewed).length,
+      review: countReview(answers),
     },
     questions: qn.questions.map((q) => statsFor(q, byKey.get(q.key) ?? [], runs.length)),
   };

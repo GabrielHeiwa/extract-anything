@@ -10,3 +10,13 @@ __pycache__/
 *.tsbuildinfo
 next-env.d.ts
 .worktree.env
+
+# impeccable: binário do engine é baixado sob demanda (checksum verificado) e caches de runtime
+.claude/skills/impeccable/scripts/bin/
+.claude/settings.local.json
+.impeccable/*
+!.impeccable/config.json
+!.impeccable/design.json
+!.impeccable/live/
+!.impeccable/surfaces/
+!.impeccable/critique/

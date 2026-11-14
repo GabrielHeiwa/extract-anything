@@ -1,11 +1,12 @@
 "use client";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { useJson } from "@/components/hooks";
-import { Badge, Card, ConfidenceBadge, ErrorBox, formatValue } from "@/components/ui";
+import { Badge, Card, ConfidenceBadge, ErrorBox, formatValue, statusLabel } from "@/components/ui";
 import type { QuestionStats } from "@/lib/dashboard";
+import { byAttention, filterRows, needsReview, type RowFilter } from "@/lib/review";
 
 interface Dashboard {
   version: { id: string; version: number };
@@ -15,7 +16,7 @@ interface Dashboard {
     pendingRuns: number;
     sourceStatus: Record<string, number>;
     tokens: { input: number; output: number };
-    lowConfidence: number;
+    review: { low: number; medium: number; total: number };
   };
   questions: QuestionStats[];
   table: {
@@ -32,12 +33,49 @@ interface Dashboard {
 const ACCENT = "#6366f1"; // atributos SVG não aceitam var() de forma confiável
 const BOOL_COLORS: Record<string, string> = { Sim: "#10b981", Não: "#f43f5e" };
 
-function Stat({ label, value, hint }: { label: string; value: React.ReactNode; hint?: string }) {
-  return (
-    <div className="panel p-4">
+function Stat({ label, value, hint, onClick }: { label: string; value: React.ReactNode; hint?: string; onClick?: () => void }) {
+  const body = (
+    <>
       <div className="muted text-xs uppercase tracking-wide">{label}</div>
-      <div className="mt-1 text-2xl font-bold">{value}</div>
+      <div className="mt-1 text-2xl font-bold tabular-nums">{value}</div>
       {hint && <div className="muted mt-0.5 text-xs">{hint}</div>}
+    </>
+  );
+  if (!onClick) return <div className="panel p-4">{body}</div>;
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="panel p-4 text-left transition-colors hover:border-[var(--accent)]"
+    >
+      {body}
+      <div className="mt-1 text-xs font-medium" style={{ color: "var(--accent)" }}>
+        Ver na tabela
+      </div>
+    </button>
+  );
+}
+
+const FILTERS: { value: RowFilter; label: string }[] = [
+  { value: "all", label: "Todos" },
+  { value: "review", label: "Precisam de revisão" },
+  { value: "reviewed", label: "Revisados" },
+];
+
+function RowFilterTabs({ value, counts, onChange }: { value: RowFilter; counts: Record<RowFilter, number>; onChange: (f: RowFilter) => void }) {
+  return (
+    <div role="group" aria-label="Filtrar conteúdos" className="flex flex-wrap gap-1">
+      {FILTERS.map((f) => (
+        <button
+          key={f.value}
+          type="button"
+          aria-pressed={value === f.value}
+          onClick={() => onChange(f.value)}
+          className="btn text-xs"
+        >
+          {f.label} <span className="muted tabular-nums">{counts[f.value]}</span>
+        </button>
+      ))}
     </div>
   );
 }
@@ -107,8 +145,13 @@ function QuestionCard({ q, projectId }: { q: QuestionStats; projectId: string })
         <span>{q.answered} respondida(s)</span>
         {q.notFound > 0 && <span>{q.notFound} não encontrada(s)</span>}
         {q.reviewed > 0 && <span>{q.reviewed} revisada(s)</span>}
-        {q.confidence.low > 0 && <span className="text-red-600">{q.confidence.low} com confiança baixa</span>}
       </div>
+      {(q.confidence.low > 0 || q.confidence.medium > 0) && (
+        <div className="mb-2 flex flex-wrap gap-1.5">
+          {q.confidence.low > 0 && <Badge tone="red">{q.confidence.low} com confiança baixa</Badge>}
+          {q.confidence.medium > 0 && <Badge tone="yellow">{q.confidence.medium} com confiança média</Badge>}
+        </div>
+      )}
       <div className="mb-3">
         <ConfidenceBar c={q.confidence} />
       </div>
@@ -178,13 +221,27 @@ export default function DashboardPage() {
     if (!versionId && project?.active_version_id) setVersionId(project.active_version_id);
   }, [project, versionId]);
   const { data, error } = useJson<Dashboard>(versionId ? `/api/projects/${id}/dashboard?versionId=${versionId}` : null, 5000);
+  const [filter, setFilter] = useState<RowFilter>("all");
+  const tableRef = useRef<HTMLElement>(null);
 
   if (error) return <ErrorBox message={error} />;
   if (!data) return <p className="muted">Carregando…</p>;
   const t = data.totals;
+  const rows = filterRows(data.table.rows, filter);
+  const filterCounts: Record<RowFilter, number> = {
+    all: data.table.rows.length,
+    review: filterRows(data.table.rows, "review").length,
+    reviewed: filterRows(data.table.rows, "reviewed").length,
+  };
+  const questions = byAttention(data.questions);
+
+  function showReview() {
+    setFilter("review");
+    tableRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
 
   return (
-    <div className="grid gap-5">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <label className="flex items-center gap-2 text-sm">
           Versão do questionário
@@ -203,10 +260,15 @@ export default function DashboardPage() {
       </div>
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
-        <Stat label="Conteúdos" value={t.sources} hint={Object.entries(t.sourceStatus).map(([k, n]) => `${n} ${k}`).join(" · ")} />
+        <Stat label="Conteúdos" value={t.sources} hint={Object.entries(t.sourceStatus).map(([k, n]) => `${n} ${statusLabel(k)}`).join(" · ")} />
         <Stat label="Extraídos nesta versão" value={t.extracted} hint={t.sources ? `${Math.round((t.extracted / t.sources) * 100)}% do total` : undefined} />
         <Stat label="Na fila" value={t.pendingRuns} />
-        <Stat label="Para revisar" value={t.lowConfidence} hint="respostas com confiança baixa" />
+        <Stat
+          label="Para revisar"
+          value={t.review.total}
+          hint={t.review.total ? `${t.review.low} baixa · ${t.review.medium} média` : "nenhuma resposta pendente"}
+          onClick={t.review.total ? showReview : undefined}
+        />
         <Stat label="Tokens" value={(t.tokens.input + t.tokens.output).toLocaleString("pt-BR")} hint={`${t.tokens.input.toLocaleString("pt-BR")} entrada`} />
       </div>
 
@@ -217,57 +279,76 @@ export default function DashboardPage() {
           </p>
         </Card>
       ) : (
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {data.questions.map((q) => (
-            <QuestionCard key={q.key} q={q} projectId={id} />
-          ))}
+        <div className="grid gap-2">
+          {t.review.total > 0 && <p className="muted text-xs">Perguntas com mais respostas a revisar aparecem primeiro.</p>}
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+            {questions.map((q) => (
+              <QuestionCard key={q.key} q={q} projectId={id} />
+            ))}
+          </div>
         </div>
       )}
 
-      <Card title="Dados por conteúdo">
-        <div className="overflow-x-auto">
-          <table className="grid-table">
-            <thead>
-              <tr>
-                <th>Conteúdo</th>
-                {data.table.columns.map((c) => (
-                  <th key={c.key}>{c.title}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {data.table.rows.map((r) => (
-                <tr key={r.sourceId}>
-                  <td className="max-w-xs">
-                    <Link href={`/projects/${id}/sources/${r.sourceId}`} className="font-medium hover:underline">
-                      {r.name}
-                    </Link>
-                  </td>
-                  {data.table.columns.map((c) => {
-                    const a = r.values[c.key];
-                    return (
-                      <td key={c.key} className="max-w-xs">
-                        {!a ? (
-                          <span className="muted">—</span>
-                        ) : a.status === "answered" ? (
-                          <div className="flex flex-col items-start gap-1">
-                            <span className="line-clamp-3 break-words">{formatValue(a.value)}</span>
-                            {(a.confidence === "low" || a.confidence === "medium" || a.reviewed) && (
-                              <ConfidenceBadge confidence={a.confidence} reviewed={a.reviewed} />
-                            )}
-                          </div>
-                        ) : (
-                          <span className="muted text-xs">{a.status === "skipped" ? "não se aplica" : "não encontrado"}</span>
-                        )}
-                      </td>
-                    );
-                  })}
+      <section ref={tableRef} className="scroll-mt-4">
+        <Card
+          title="Dados por conteúdo"
+          actions={data.table.rows.length > 0 && <RowFilterTabs value={filter} counts={filterCounts} onChange={setFilter} />}
+        >
+          <div className="overflow-x-auto">
+            <table className="grid-table">
+              <thead>
+                <tr>
+                  <th>Conteúdo</th>
+                  {data.table.columns.map((c) => (
+                    <th key={c.key}>{c.title}</th>
+                  ))}
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </Card>
+              </thead>
+              <tbody>
+                {rows.length === 0 && (
+                  <tr>
+                    <td colSpan={data.table.columns.length + 1} className="muted">
+                      {filter === "review"
+                        ? "Nenhum conteúdo precisa de revisão nesta versão."
+                        : filter === "reviewed"
+                          ? "Nenhuma resposta foi revisada ainda."
+                          : "Nenhum conteúdo extraído com esta versão ainda."}
+                    </td>
+                  </tr>
+                )}
+                {rows.map((r) => (
+                  <tr key={r.sourceId}>
+                    <td className="max-w-xs">
+                      <Link href={`/projects/${id}/sources/${r.sourceId}`} className="font-medium hover:underline">
+                        {r.name}
+                      </Link>
+                    </td>
+                    {data.table.columns.map((c) => {
+                      const a = r.values[c.key];
+                      return (
+                        <td key={c.key} className="max-w-xs">
+                          {!a ? (
+                            <span className="muted">—</span>
+                          ) : a.status === "answered" ? (
+                            <div className="flex flex-col items-start gap-1">
+                              <span className="line-clamp-3 break-words">{formatValue(a.value)}</span>
+                              {(needsReview(a) || a.reviewed) && (
+                                <ConfidenceBadge confidence={a.confidence} reviewed={a.reviewed} />
+                              )}
+                            </div>
+                          ) : (
+                            <span className="muted text-xs">{a.status === "skipped" ? "não se aplica" : "não encontrado"}</span>
+                          )}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      </section>
     </div>
   );
 }

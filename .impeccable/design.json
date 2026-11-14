@@ -1,0 +1,553 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-14T12:00:00Z",
+  "title": "Design System: extract-anything",
+  "extensions": {
+    "colorMeta": {
+      "accent": {
+        "role": "primary",
+        "displayName": "Índigo provisório",
+        "canonical": "#4f46e5",
+        "tonalRamp": [
+          "#1e1b4b",
+          "#312e81",
+          "#3730a3",
+          "#4338ca",
+          "#4f46e5",
+          "#818cf8",
+          "#c7d2fe",
+          "#eef2ff"
+        ]
+      },
+      "accent-dark": {
+        "role": "primary",
+        "displayName": "Índigo provisório (escuro)",
+        "canonical": "#818cf8",
+        "tonalRamp": [
+          "#1e1b4b",
+          "#312e81",
+          "#3730a3",
+          "#4338ca",
+          "#4f46e5",
+          "#818cf8",
+          "#c7d2fe",
+          "#eef2ff"
+        ]
+      },
+      "canvas": {
+        "role": "neutral",
+        "displayName": "Papel cinza",
+        "canonical": "#f7f7f8",
+        "tonalRamp": [
+          "#09090b",
+          "#18181b",
+          "#27272a",
+          "#52525b",
+          "#a1a1aa",
+          "#d4d4d8",
+          "#f4f4f5",
+          "#fafafa"
+        ]
+      },
+      "canvas-dark": {
+        "role": "neutral",
+        "displayName": "Papel cinza (escuro)",
+        "canonical": "#0f0f12",
+        "tonalRamp": [
+          "#09090b",
+          "#18181b",
+          "#27272a",
+          "#52525b",
+          "#a1a1aa",
+          "#d4d4d8",
+          "#f4f4f5",
+          "#fafafa"
+        ]
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "Folha branca",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "#09090b",
+          "#18181b",
+          "#27272a",
+          "#52525b",
+          "#a1a1aa",
+          "#d4d4d8",
+          "#f4f4f5",
+          "#fafafa"
+        ]
+      },
+      "surface-dark": {
+        "role": "neutral",
+        "displayName": "Folha (escuro)",
+        "canonical": "#18181c",
+        "tonalRamp": [
+          "#09090b",
+          "#18181b",
+          "#27272a",
+          "#52525b",
+          "#a1a1aa",
+          "#d4d4d8",
+          "#f4f4f5",
+          "#fafafa"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Tinta",
+        "canonical": "#18181b",
+        "tonalRamp": [
+          "#09090b",
+          "#18181b",
+          "#27272a",
+          "#52525b",
+          "#a1a1aa",
+          "#d4d4d8",
+          "#f4f4f5",
+          "#fafafa"
+        ]
+      },
+      "ink-dark": {
+        "role": "neutral",
+        "displayName": "Tinta (escuro)",
+        "canonical": "#f4f4f5",
+        "tonalRamp": [
+          "#09090b",
+          "#18181b",
+          "#27272a",
+          "#52525b",
+          "#a1a1aa",
+          "#d4d4d8",
+          "#f4f4f5",
+          "#fafafa"
+        ]
+      },
+      "ink-muted": {
+        "role": "neutral",
+        "displayName": "Grafite apagado",
+        "canonical": "#71717a",
+        "tonalRamp": [
+          "#09090b",
+          "#18181b",
+          "#27272a",
+          "#52525b",
+          "#a1a1aa",
+          "#d4d4d8",
+          "#f4f4f5",
+          "#fafafa"
+        ]
+      },
+      "ink-muted-dark": {
+        "role": "neutral",
+        "displayName": "Grafite apagado (escuro)",
+        "canonical": "#a1a1aa",
+        "tonalRamp": [
+          "#09090b",
+          "#18181b",
+          "#27272a",
+          "#52525b",
+          "#a1a1aa",
+          "#d4d4d8",
+          "#f4f4f5",
+          "#fafafa"
+        ]
+      },
+      "hairline": {
+        "role": "neutral",
+        "displayName": "Linha fina",
+        "canonical": "#e4e4e7",
+        "tonalRamp": [
+          "#09090b",
+          "#18181b",
+          "#27272a",
+          "#52525b",
+          "#a1a1aa",
+          "#d4d4d8",
+          "#f4f4f5",
+          "#fafafa"
+        ]
+      },
+      "hairline-dark": {
+        "role": "neutral",
+        "displayName": "Linha fina (escuro)",
+        "canonical": "#2e2e35",
+        "tonalRamp": [
+          "#09090b",
+          "#18181b",
+          "#27272a",
+          "#52525b",
+          "#a1a1aa",
+          "#d4d4d8",
+          "#f4f4f5",
+          "#fafafa"
+        ]
+      },
+      "signal-ok": {
+        "role": "semantic",
+        "displayName": "Verde conferido",
+        "canonical": "#10b981",
+        "tonalRamp": [
+          "#022c22",
+          "#064e3b",
+          "#047857",
+          "#059669",
+          "#10b981",
+          "#6ee7b7",
+          "#a7f3d0",
+          "#ecfdf5"
+        ]
+      },
+      "signal-attention": {
+        "role": "semantic",
+        "displayName": "Âmbar atenção",
+        "canonical": "#f59e0b",
+        "tonalRamp": [
+          "#451a03",
+          "#78350f",
+          "#b45309",
+          "#d97706",
+          "#f59e0b",
+          "#fcd34d",
+          "#fde68a",
+          "#fffbeb"
+        ]
+      },
+      "signal-fault": {
+        "role": "semantic",
+        "displayName": "Vermelho falha",
+        "canonical": "#dc2626",
+        "tonalRamp": [
+          "#450a0a",
+          "#7f1d1d",
+          "#b91c1c",
+          "#dc2626",
+          "#ef4444",
+          "#fca5a5",
+          "#fecaca",
+          "#fef2f2"
+        ]
+      },
+      "signal-fault-chart": {
+        "role": "semantic",
+        "displayName": "Rosa falha de gráfico (a unificar)",
+        "canonical": "#f43f5e",
+        "tonalRamp": [
+          "#4c0519",
+          "#881337",
+          "#be123c",
+          "#e11d48",
+          "#f43f5e",
+          "#fda4af",
+          "#fecdd3",
+          "#fff1f2"
+        ]
+      },
+      "accent-strong": {
+        "role": "primary",
+        "displayName": "Índigo de preenchimento",
+        "canonical": "#4f46e5",
+        "tonalRamp": [
+          "#1e1b4b",
+          "#312e81",
+          "#3730a3",
+          "#4338ca",
+          "#4f46e5",
+          "#818cf8",
+          "#c7d2fe",
+          "#eef2ff"
+        ]
+      },
+      "accent-strong-hover": {
+        "role": "primary",
+        "displayName": "Índigo de preenchimento (hover)",
+        "canonical": "#4338ca",
+        "tonalRamp": [
+          "#1e1b4b",
+          "#312e81",
+          "#3730a3",
+          "#4338ca",
+          "#4f46e5",
+          "#818cf8",
+          "#c7d2fe",
+          "#eef2ff"
+        ]
+      },
+      "accent-strong-hover-dark": {
+        "role": "primary",
+        "displayName": "Índigo de preenchimento (hover, escuro)",
+        "canonical": "#6366f1",
+        "tonalRamp": [
+          "#1e1b4b",
+          "#312e81",
+          "#3730a3",
+          "#4338ca",
+          "#4f46e5",
+          "#818cf8",
+          "#c7d2fe",
+          "#eef2ff"
+        ]
+      },
+      "ok-text": {
+        "role": "semantic",
+        "displayName": "Texto ok",
+        "canonical": "#047857",
+        "tonalRamp": [
+          "#022c22",
+          "#064e3b",
+          "#047857",
+          "#059669",
+          "#10b981",
+          "#6ee7b7",
+          "#a7f3d0",
+          "#ecfdf5"
+        ]
+      },
+      "ok-text-dark": {
+        "role": "semantic",
+        "displayName": "Texto ok (escuro)",
+        "canonical": "#6ee7b7",
+        "tonalRamp": [
+          "#022c22",
+          "#064e3b",
+          "#047857",
+          "#059669",
+          "#10b981",
+          "#6ee7b7",
+          "#a7f3d0",
+          "#ecfdf5"
+        ]
+      },
+      "warn-text": {
+        "role": "semantic",
+        "displayName": "Texto atenção",
+        "canonical": "#b45309",
+        "tonalRamp": [
+          "#451a03",
+          "#78350f",
+          "#b45309",
+          "#d97706",
+          "#f59e0b",
+          "#fcd34d",
+          "#fde68a",
+          "#fffbeb"
+        ]
+      },
+      "warn-text-dark": {
+        "role": "semantic",
+        "displayName": "Texto atenção (escuro)",
+        "canonical": "#fcd34d",
+        "tonalRamp": [
+          "#451a03",
+          "#78350f",
+          "#b45309",
+          "#d97706",
+          "#f59e0b",
+          "#fcd34d",
+          "#fde68a",
+          "#fffbeb"
+        ]
+      },
+      "fault-text": {
+        "role": "semantic",
+        "displayName": "Texto falha",
+        "canonical": "#b91c1c",
+        "tonalRamp": [
+          "#450a0a",
+          "#7f1d1d",
+          "#b91c1c",
+          "#dc2626",
+          "#ef4444",
+          "#fca5a5",
+          "#fecaca",
+          "#fef2f2"
+        ]
+      },
+      "fault-text-dark": {
+        "role": "semantic",
+        "displayName": "Texto falha (escuro)",
+        "canonical": "#fca5a5",
+        "tonalRamp": [
+          "#450a0a",
+          "#7f1d1d",
+          "#b91c1c",
+          "#dc2626",
+          "#ef4444",
+          "#fca5a5",
+          "#fecaca",
+          "#fef2f2"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Título da página; um por tela."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Título de painel/cartão."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Texto corrente, tabelas, campos, botões, abas."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Badges, metadados, indicadores do cabeçalho."
+      },
+      "table-header": {
+        "displayName": "Table header",
+        "purpose": "Cabeçalhos de coluna em maiúsculas, grafite apagado."
+      },
+      "code": {
+        "displayName": "Code",
+        "purpose": "Editor do JSON Schema."
+      }
+    },
+    "shadows": [],
+    "motion": [
+      {
+        "name": "press",
+        "value": "transform 80ms ease-out",
+        "purpose": "Botão desce 1px ao pressionar."
+      },
+      {
+        "name": "state",
+        "value": "120ms ease-out",
+        "purpose": "Borda/fundo no hover."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "sm",
+        "value": "640px"
+      },
+      {
+        "name": "md",
+        "value": "768px"
+      },
+      {
+        "name": "lg",
+        "value": "1024px"
+      },
+      {
+        "name": "xl",
+        "value": "1280px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Botão secundário",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Botão padrão de toda ação que não é a principal.",
+      "html": "<button class=\"ds-btn\">Reprocessar</button>",
+      "css": ".ds-btn { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border, #e4e4e7); background: var(--panel, #fff); color: var(--text, #18181b); border-radius: 8px; padding: 6px 12px; font-size: 14px; cursor: pointer; } .ds-btn:hover { border-color: var(--accent, #4f46e5); } .ds-btn:active { transform: translateY(1px); } .ds-btn[aria-pressed=\"true\"] { border-color: var(--accent, #4f46e5); background: color-mix(in srgb, var(--accent, #4f46e5) 12%, var(--panel, #fff)); font-weight: 600; } .ds-btn:focus-visible { outline: 2px solid var(--accent, #4f46e5); outline-offset: 2px; } .ds-btn:disabled { opacity: 0.5; cursor: not-allowed; }"
+    },
+    {
+      "name": "Botão primário",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "A ação principal da área; no máximo um por painel.",
+      "html": "<button class=\"ds-btn-primary\">Salvar nova versão</button>",
+      "css": ".ds-btn-primary { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--accent-strong, #4f46e5); background: var(--accent-strong, #4f46e5); color: #fff; border-radius: 8px; padding: 6px 12px; font-size: 14px; cursor: pointer; } .ds-btn-primary:hover { background: var(--accent-strong-hover, #4338ca); border-color: var(--accent-strong-hover, #4338ca); } .ds-btn-primary:active { transform: translateY(1px); } .ds-btn-primary:focus-visible { outline: 2px solid var(--accent, #4f46e5); outline-offset: 2px; } .ds-btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }"
+    },
+    {
+      "name": "Botão de perigo",
+      "kind": "button",
+      "refersTo": "button-danger-hover",
+      "description": "Ações destrutivas (excluir projeto/conteúdo); vermelho só no hover.",
+      "html": "<button class=\"ds-btn-danger\">Excluir projeto</button>",
+      "css": ".ds-btn-danger { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border, #e4e4e7); background: var(--panel, #fff); color: var(--text, #18181b); border-radius: 8px; padding: 6px 12px; font-size: 14px; cursor: pointer; } .ds-btn-danger:hover { border-color: var(--fault-text, #b91c1c); color: var(--fault-text, #b91c1c); } .ds-btn-danger:focus-visible { outline: 2px solid var(--fault-text, #b91c1c); outline-offset: 2px; }"
+    },
+    {
+      "name": "Campo de texto",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "Campos de formulário e do formulário gerado pelo schema.",
+      "html": "<input class=\"ds-input\" placeholder=\"Nome do projeto\" />",
+      "css": ".ds-input { width: 100%; border: 1px solid var(--border, #e4e4e7); background: var(--panel, #fff); color: var(--text, #18181b); border-radius: 8px; padding: 6px 10px; font-size: 14px; } .ds-input:focus { outline: 2px solid var(--accent, #4f46e5); outline-offset: -1px; }"
+    },
+    {
+      "name": "Painel",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "Contêiner padrão de seção, com título e ações opcionais.",
+      "html": "<section class=\"ds-card\"><div class=\"ds-card-head\"><h2>Respostas</h2><button class=\"ds-card-action\">Revisar</button></div><p class=\"ds-card-muted\">12 de 14 perguntas respondidas.</p></section>",
+      "css": ".ds-card { background: var(--panel, #fff); border: 1px solid var(--border, #e4e4e7); border-radius: 10px; padding: 16px; color: var(--text, #18181b); } .ds-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; } .ds-card-head h2 { font-size: 16px; font-weight: 600; margin: 0; } .ds-card-action { border: 1px solid var(--border, #e4e4e7); background: var(--panel, #fff); color: inherit; border-radius: 8px; padding: 6px 12px; font-size: 14px; cursor: pointer; } .ds-card-action:hover { border-color: var(--accent, #4f46e5); } .ds-card-muted { color: var(--muted, #71717a); font-size: 14px; margin: 0; }"
+    },
+    {
+      "name": "Badges de status e confiança",
+      "kind": "chip",
+      "refersTo": "badge",
+      "description": "Estado de processamento e confiança por resposta; sempre com rótulo em texto.",
+      "html": "<span class=\"ds-badge ds-ok\">confiança alta</span> <span class=\"ds-badge ds-warn\">confiança média</span> <span class=\"ds-badge ds-bad\">confiança baixa</span> <span class=\"ds-badge ds-info\">extraindo</span> <span class=\"ds-badge ds-gray\">na fila</span>",
+      "css": ".ds-badge { display: inline-flex; align-items: center; border-radius: 9999px; padding: 2px 8px; font-size: 12px; font-weight: 500; } .ds-ok { background: rgb(16 185 129 / 0.15); color: #065f46; } .ds-warn { background: rgb(245 158 11 / 0.15); color: #92400e; } .ds-bad { background: rgb(239 68 68 / 0.15); color: #b91c1c; } .ds-info { background: rgb(99 102 241 / 0.15); color: #4338ca; } .ds-gray { background: rgb(113 113 122 / 0.15); color: #52525b; }"
+    },
+    {
+      "name": "Abas do projeto",
+      "kind": "nav",
+      "refersTo": "tab",
+      "description": "Navegação entre Conteúdos, Questionário e Dashboard.",
+      "html": "<nav class=\"ds-tabs\"><a class=\"ds-tab ds-tab-active\" href=\"#\">Conteúdos</a><a class=\"ds-tab\" href=\"#\">Questionário</a><a class=\"ds-tab\" href=\"#\">Dashboard</a></nav>",
+      "css": ".ds-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border, #e4e4e7); } .ds-tab { margin-bottom: -1px; border-bottom: 2px solid transparent; padding: 8px 16px; font-size: 14px; color: var(--muted, #71717a); text-decoration: none; } .ds-tab:hover { color: var(--text, #18181b); } .ds-tab:focus-visible { outline: 2px solid var(--accent, #4f46e5); outline-offset: -2px; } .ds-tab-active { border-bottom-color: var(--accent, #4f46e5); color: var(--text, #18181b); font-weight: 600; }"
+    },
+    {
+      "name": "Indicador de saúde",
+      "kind": "custom",
+      "refersTo": "label",
+      "description": "Painel de instrumentos do cabeçalho: serviços e fila.",
+      "html": "<div class=\"ds-health\"><span><i class=\"ds-dot ds-dot-ok\"></i>OpenAI</span><span><i class=\"ds-dot ds-dot-ok\"></i>Ingestão · GPU</span><span>fila vazia</span></div>",
+      "css": ".ds-health { display: flex; align-items: center; gap: 16px; font-size: 12px; color: var(--muted, #71717a); } .ds-health span { display: inline-flex; align-items: center; gap: 6px; } .ds-dot { display: inline-block; width: 8px; height: 8px; border-radius: 9999px; } .ds-dot-ok { background: #10b981; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "A Mesa do Auditor",
+    "overview": "Uma mesa de trabalho onde a conclusão nunca aparece sozinha: cada resposta fica ao lado da evidência que a sustenta, e o que precisa de atenção salta aos olhos antes do que já está resolvido. O sistema é calmo e rigoroso. A cor existe para sinalizar estado (confiança, status de processamento, erro), não para decorar; o resto da tela é papel neutro, linhas finas e texto.\n\nA densidade é de ferramenta de trabalho: corpo em 14px, rótulos em 12px, tabelas compactas, muita informação por tela sem virar ruído. A hierarquia vem de peso tipográfico, cor de texto (principal vs. apagado) e agrupamento em painéis, não de tamanho ou volume. Claro e escuro seguem a preferência do sistema operacional.\n\nA sensação desejada dos controles é firme e tátil: alvos claros, estados de hover, foco e pressionado inconfundíveis, feedback imediato a cada ação. Hoje isso está só parcialmente implementado (o hover muda apenas a cor da borda); é a direção para onde os componentes devem evoluir.",
+    "keyCharacteristics": [
+      "Neutros zinc frios com um único acento índigo, provisório até existir marca.",
+      "Sem sombras; profundidade por superfície branca sobre fundo cinza e borda de 1px.",
+      "Cor semântica reservada a sinais: verde ok, âmbar atenção, vermelho falha, índigo em andamento/revisado.",
+      "Fonte do sistema, sem fonte de marca.",
+      "Denso e operacional: 14px no corpo, 12px nos rótulos e badges."
+    ],
+    "rules": [
+      {
+        "name": "The Signal-Only Rule",
+        "body": "Verde, âmbar e vermelho só aparecem para comunicar estado. Nunca como decoração, ícone de categoria ou destaque de seção.",
+        "section": "colors"
+      },
+      {
+        "name": "The One Accent Rule",
+        "body": "O índigo marca a ação ou seleção atual. Se dois elementos índigo competem na mesma área, um deles está errado.",
+        "section": "colors"
+      },
+      {
+        "name": "The Weight-Not-Size Rule",
+        "body": "Hierarquia dentro de um painel se faz com peso (400 → 600) e cor (tinta → grafite apagado), não aumentando o tamanho. O salto de tamanho é reservado ao título da página.",
+        "section": "typography"
+      },
+      {
+        "name": "The Flat Desk Rule",
+        "body": "Nada flutua. Uma superfície se distingue da outra pela cor e pela borda; se algo precisar se destacar, use o acento ou um sinal, não uma sombra.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do usar os tokens de cor (var(--accent), var(--muted) etc.) em vez de cores literais do Tailwind para qualquer coisa que não seja um sinal semântico.",
+      "Do mostrar estado sempre com badge de sinal + rótulo em texto em português; nunca só a cor.",
+      "Do manter o corpo em 14px e rótulos em 12px; hierarquia por peso e cor.",
+      "Do separar superfícies por borda de 1px e camada tonal.",
+      "Do dar a todo controle interativo hover, foco visível e estado desabilitado."
+    ],
+    "donts": [
+      "Don't adicionar sombras, gradientes ou brilho para criar hierarquia.",
+      "Don't usar verde, âmbar ou vermelho fora de significado de estado.",
+      "Don't introduzir um segundo acento enquanto a marca não estiver definida.",
+      "Don't escrever novos hex de sinal nos gráficos; use os tokens de sinal (e unifique o vermelho)."
+    ]
+  }
+}
