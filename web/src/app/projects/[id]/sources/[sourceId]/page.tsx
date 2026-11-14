@@ -75,7 +75,7 @@ export default function SourceDetailPage() {
       const res = await api(`/api/sources/${sourceId}`, "POST", { action: "rerun", mode });
       setMessage(res.alreadyPending ? "Já existe uma execução na fila." : "Nova execução agendada.");
       setRunId(null);
-      reload();
+      void reload();
     } catch (err) {
       setActionError((err as Error).message);
     }
@@ -98,7 +98,7 @@ export default function SourceDetailPage() {
       setMessage(
         `${Object.keys(values).length} resposta(s) revisada(s). Se a revisão mudou uma resposta usada em condições, use "Reavaliar" para perguntar o que passou a se aplicar.`,
       );
-      reload();
+      void reload();
     } catch (err) {
       setActionError((err as Error).message);
     }

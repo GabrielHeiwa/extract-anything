@@ -20,6 +20,11 @@ use `--shared-data` só se precisar dos dados do principal (e nunca rode dois wo
 
 - Subir tudo: `./dev.sh` (ingestão + Next.js + worker, nas portas do `.worktree.env`)
 - Testes: `cd web && npm test` · Typecheck: `cd web && npm run typecheck` · Build: `cd web && npm run build`
+- Lint: `cd web && npm run lint` · Ingest: `cd ingest && uv run ruff check . && uv run pyright && uv run pytest`
+- Ponta a ponta (após o build; sobe ingest + Next + worker com LLM simulado): `cd web && npm run test:e2e`
+- Todos os gates de uma vez: `scripts/ci-local.sh`. O hook `pre-push` (ativado pelo setup-worktree) roda
+  esse script antes de cada push e exige árvore limpa. O CI (`.github/workflows/ci.yml`, check "CI ok")
+  roda o mesmo script num runner self-hosted nesta máquina (`scripts/setup-runner.sh`), sem custo.
 - Ferramentas ficam em `~/.local/bin` (node, npm, uv, gh); exporte `PATH="$HOME/.local/bin:$PATH"` se faltar.
 
 ## Estrutura

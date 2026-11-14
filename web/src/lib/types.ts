@@ -1,3 +1,5 @@
+// JSON Schema arbitrário vindo do usuário: a estrutura é validada em tempo de execução (questionnaire.ts).
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type JSONSchema = Record<string, any>;
 
 export type SourceKind = "document" | "audio" | "video" | "web";

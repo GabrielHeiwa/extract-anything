@@ -1,0 +1,32 @@
+# Quality gates determinísticos, rodando no runner self-hosted (a máquina de desenvolvimento):
+# não consome minutos do GitHub Actions e reaproveita os caches locais (PyTorch, modelos, Chromium).
+#
+# O job é o mesmo script que roda antes do push (scripts/ci-local.sh), num checkout limpo do commit.
+# O LLM é simulado no e2e; a ingestão roda de verdade, em CPU.
+# Configuração do runner: scripts/setup-runner.sh
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  ci:
+    # Nome do check exigido para o auto-approve.
+    name: CI ok
+    runs-on: [self-hosted, linux, x64, extract-anything]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          clean: true
+      - name: Gates (lint, tipos, testes, build, ingestão, ponta a ponta)
+        run: scripts/ci-local.sh --install

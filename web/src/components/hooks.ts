@@ -28,15 +28,17 @@ export function useJson<T>(url: string | null, intervalMs?: number) {
 
   useEffect(() => {
     setLoading(true);
-    reload();
+    void reload();
     if (!intervalMs) return;
-    const t = setInterval(reload, intervalMs);
+    const t = setInterval(() => void reload(), intervalMs);
     return () => clearInterval(t);
   }, [url, intervalMs, reload]);
 
   return { data, error, loading, reload, setData };
 }
 
+// Respostas da API sem tipo declarado continuam livres, como antes.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function api<T = any>(url: string, method: string, body?: unknown): Promise<T> {
   const res = await fetch(url, {
     method,

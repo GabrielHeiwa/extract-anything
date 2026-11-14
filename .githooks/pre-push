@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Roda os quality gates (scripts/ci-local.sh) antes de cada push.
+# Ativado por scripts/setup-worktree.sh (git config core.hooksPath .githooks).
+#
+# Só testa o que vai ser enviado: exige que o commit enviado seja o HEAD e que não haja alterações
+# fora do commit. Um commit que já passou não é testado de novo.
+# O CI no runner self-hosted repete os gates num checkout limpo: pular este hook não pula a verificação.
+set -euo pipefail
+ROOT="$(git rev-parse --show-toplevel)"
+HEAD_SHA="$(git rev-parse HEAD)"
+ZERO=0000000000000000000000000000000000000000
+
+pushing_head=0
+while read -r _local_ref local_sha _remote_ref _remote_sha; do
+  [ "$local_sha" = "$ZERO" ] && continue # remoção de branch
+  if [ "$local_sha" != "$HEAD_SHA" ]; then
+    echo "pre-push: o commit enviado (${local_sha:0:8}) não é o HEAD (${HEAD_SHA:0:8}); faça checkout dele para testar." >&2
+    exit 1
+  fi
+  pushing_head=1
+done
+[ "$pushing_head" = 1 ] || exit 0
+
+if [ -n "$(git -C "$ROOT" status --porcelain)" ]; then
+  echo "pre-push: há alterações fora do commit; os gates testariam algo diferente do que vai ser enviado." >&2
+  git -C "$ROOT" status --short >&2
+  echo "Faça commit (ou um commit WIP) antes do push." >&2
+  exit 1
+fi
+
+MARK_DIR="$(git rev-parse --git-common-dir)/ci-local-passed"
+if [ -f "$MARK_DIR/$HEAD_SHA" ]; then
+  echo "pre-push: ${HEAD_SHA:0:8} já passou nos gates."
+  exit 0
+fi
+
+"$ROOT/scripts/ci-local.sh"
+mkdir -p "$MARK_DIR"
+touch "$MARK_DIR/$HEAD_SHA"

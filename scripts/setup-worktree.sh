@@ -2,6 +2,7 @@
 # Prepara um git worktree do extract-anything para rodar e testar:
 #   - copia web/.env do worktree principal (ele não está no git)
 #   - instala as dependências do web (npm ci) e do ingest (uv sync, reaproveitando o cache)
+#   - ativa o hook pre-push (quality gates)
 #   - reserva portas livres para este worktree e grava em .worktree.env (lido pelo dev.sh)
 #
 # Uso: scripts/setup-worktree.sh [--shared-data] [--skip-install]
@@ -18,7 +19,7 @@ for arg in "$@"; do
     --shared-data) SHARED_DATA=1 ;;
     --skip-install) SKIP_INSTALL=1 ;;
     -h | --help)
-      sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
@@ -50,7 +51,12 @@ else
   warn "O worktree principal não tem web/.env; criei a partir do exemplo. Preencha OPENAI_API_KEY."
 fi
 
-# ---------- 2. portas ----------
+# ---------- 2. hooks ----------
+# pre-push roda os quality gates (scripts/ci-local.sh). A config vale para todos os worktrees.
+git config core.hooksPath .githooks
+say "Hooks do git ativados (.githooks/pre-push roda os quality gates)."
+
+# ---------- 3. portas ----------
 port_in_use() {
   (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null && return 0 || return 1
 }
@@ -100,7 +106,7 @@ $DATA_LINE
 EOF
 say "Portas: web $WEB_PORT, ingestão $INGEST_PORT (gravadas em .worktree.env)"
 
-# ---------- 3. dependências ----------
+# ---------- 4. dependências ----------
 if [ "$SKIP_INSTALL" = 0 ]; then
   command -v npm >/dev/null || { echo "npm não encontrado (esperado em ~/.local/bin)" >&2; exit 1; }
   command -v uv >/dev/null || { echo "uv não encontrado (esperado em ~/.local/bin)" >&2; exit 1; }
@@ -108,6 +114,8 @@ if [ "$SKIP_INSTALL" = 0 ]; then
   (cd web && npm ci --no-audit --no-fund --loglevel=error)
   say "Instalando dependências do ingest (uv sync, usa o cache)…"
   (cd ingest && uv sync --quiet)
+  say "Instalando o Chromium do Playwright (teste ponta a ponta)…"
+  (cd web && npx playwright install chromium >/dev/null)
 fi
 
 say "Pronto. Para subir tudo: ./dev.sh  →  http://localhost:$WEB_PORT"

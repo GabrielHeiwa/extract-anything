@@ -16,7 +16,7 @@ MAX_SEGMENT_CHARS = 2000
 
 def _split(text: str) -> list[dict]:
     blocks = [b.strip() for b in text.split("\n\n") if b.strip()]
-    segments: list[dict] = []
+    segments: list[str] = []
     buf = ""
     for block in blocks:
         if buf and len(buf) + len(block) > MAX_SEGMENT_CHARS:
@@ -51,7 +51,12 @@ def scrape(url: str) -> dict:
     try:
         text = trafilatura.extract(
             # Sem links: em páginas como a Wikipédia eles viram ruído e gastam tokens.
-            html, url=final_url, output_format="markdown", include_links=False, include_tables=True, favor_recall=True
+            html,
+            url=final_url,
+            output_format="markdown",
+            include_links=False,
+            include_tables=True,
+            favor_recall=True,
         )
     except Exception:
         text = None
