@@ -48,7 +48,7 @@ export default function SourcesPage() {
         `${res.created.length} arquivo(s) enviado(s).` +
           (res.rejected.length ? ` Recusados: ${res.rejected.map((r: { name: string }) => r.name).join(", ")}` : ""),
       );
-      reload();
+      void reload();
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -65,21 +65,31 @@ export default function SourcesPage() {
       const res = await api(`/api/projects/${id}/sources`, "POST", { urls: list });
       setNotice(`${res.created.length} site(s) adicionado(s).`);
       setUrls("");
-      reload();
+      void reload();
     } catch (err) {
       setError((err as Error).message);
     }
   }
 
   async function action(sourceId: string, body: Record<string, unknown>) {
-    await api(`/api/sources/${sourceId}`, "POST", body);
-    reload();
+    setError(null);
+    try {
+      await api(`/api/sources/${sourceId}`, "POST", body);
+      void reload();
+    } catch (err) {
+      setError((err as Error).message);
+    }
   }
 
   async function remove(sourceId: string, name: string) {
     if (!confirm(`Excluir "${name}" e todas as respostas dele?`)) return;
-    await api(`/api/sources/${sourceId}`, "DELETE");
-    reload();
+    setError(null);
+    try {
+      await api(`/api/sources/${sourceId}`, "DELETE");
+      void reload();
+    } catch (err) {
+      setError((err as Error).message);
+    }
   }
 
   const toggle = (sid: string) =>
@@ -111,7 +121,7 @@ export default function SourcesPage() {
           onDrop={(e) => {
             e.preventDefault();
             setDragging(false);
-            upload(e.dataTransfer.files);
+            void upload(e.dataTransfer.files);
           }}
         >
           <div className="font-semibold">{uploading ? "Enviando…" : "Arraste arquivos ou clique para enviar"}</div>

@@ -75,7 +75,7 @@ export function Card({ title, actions, children, className = "" }: { title?: Rea
 export function ErrorBox({ message, problems }: { message: string | null; problems?: string[] }) {
   if (!message) return null;
   return (
-    <div className="rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-700 dark:text-red-300">
+    <div role="alert" className="rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-700 dark:text-red-300">
       <div className="font-medium">{message}</div>
       {problems?.length ? (
         <ul className="mt-1 list-disc pl-5">

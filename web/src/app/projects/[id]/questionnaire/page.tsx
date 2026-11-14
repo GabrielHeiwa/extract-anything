@@ -68,7 +68,8 @@ export default function QuestionnairePage() {
       setProblems(parsed.error && text ? { message: `JSON inválido: ${parsed.error}` } : null);
       return;
     }
-    const t = setTimeout(async () => {
+    const t = setTimeout(() => void validate(), 400);
+    async function validate() {
       try {
         const res = await api<Check>(`/api/projects/${id}/versions/diff`, "POST", { schema: parsed.schema });
         setCheck(res);
@@ -77,7 +78,7 @@ export default function QuestionnairePage() {
         setCheck(null);
         setProblems({ message: (err as Error).message, list: (err as Error & { problems?: string[] }).problems });
       }
-    }, 400);
+    }
     return () => clearTimeout(t);
   }, [parsed, id, text]);
 
@@ -97,8 +98,8 @@ export default function QuestionnairePage() {
       setNotes("");
       setLoadedFrom(res.version.id);
       setViewing(res.version.id);
-      reloadVersions();
-      reloadProject();
+      void reloadVersions();
+      void reloadProject();
     } catch (err) {
       setProblems({ message: (err as Error).message, list: (err as Error & { problems?: string[] }).problems });
     } finally {
@@ -115,8 +116,12 @@ export default function QuestionnairePage() {
   }
 
   async function activate(v: Version) {
-    await api(`/api/projects/${id}`, "PATCH", { active_version_id: v.id });
-    reloadProject();
+    try {
+      await api(`/api/projects/${id}`, "PATCH", { active_version_id: v.id });
+      void reloadProject();
+    } catch (err) {
+      setProblems({ message: (err as Error).message });
+    }
   }
 
   return (

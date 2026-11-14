@@ -1,0 +1,124 @@
+# Quality gates determinísticos: nada aqui depende de rede externa além da instalação de
+# dependências e dos modelos (cacheados). O LLM é simulado no e2e; a ingestão roda de verdade em CPU.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  UV_VERSION: "0.13.8"
+  # Ingestão em CPU com o menor modelo do Whisper (runners não têm GPU).
+  WHISPER_MODEL: tiny
+  WHISPER_DEVICE: cpu
+  WHISPER_COMPUTE: int8
+
+jobs:
+  web:
+    name: Web (lint, tipos, testes, build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: web/.node-version
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+  ingest:
+    name: Ingestão (lint, tipos, testes com Docling/Whisper)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: ingest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Liberar espaço em disco (PyTorch com CUDA ocupa ~7 GB)
+        working-directory: /
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: ingest/uv.lock
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: hf-models-${{ hashFiles('ingest/uv.lock') }}
+          restore-keys: hf-models-
+      - run: uv sync --locked
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run pyright
+      - run: uv run pytest -q
+
+  e2e:
+    name: Ponta a ponta (Next.js + worker + ingestão + navegador)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - name: Liberar espaço em disco (PyTorch com CUDA ocupa ~7 GB)
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: web/.node-version
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: ingest/uv.lock
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: hf-models-${{ hashFiles('ingest/uv.lock') }}
+          restore-keys: hf-models-
+      - name: Dependências da ingestão
+        working-directory: ingest
+        run: uv sync --locked
+      - name: Dependências do web
+        working-directory: web
+        run: npm ci --no-audit --no-fund
+      - name: Chromium do Playwright
+        working-directory: web
+        run: npx playwright install --with-deps chromium
+      - name: Build de produção
+        working-directory: web
+        run: npm run build
+      - name: Teste ponta a ponta
+        working-directory: web
+        run: npm run test:e2e
+
+  # Um único check para exigir na proteção da branch (não muda quando os jobs mudam).
+  ci-ok:
+    name: CI ok
+    if: always()
+    needs: [web, ingest, e2e]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Todos os gates passaram?
+        run: |
+          echo '${{ toJSON(needs) }}'
+          test "${{ needs.web.result }}" = success
+          test "${{ needs.ingest.result }}" = success
+          test "${{ needs.e2e.result }}" = success
