@@ -13,7 +13,7 @@ class Boundary extends Component<{ children: ReactNode }, { error: string | null
     if (prev.children !== this.props.children && this.state.error) this.setState({ error: null });
   }
   render() {
-    if (this.state.error) return <p className="text-sm text-red-600">Não foi possível montar o formulário: {this.state.error}</p>;
+    if (this.state.error) return <p className="text-sm text-fault">Não foi possível montar o formulário: {this.state.error}</p>;
     return this.props.children;
   }
 }

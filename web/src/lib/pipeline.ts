@@ -1,6 +1,7 @@
 /** Orquestração: normalizar conteúdo → criar execuções → reprocessar. */
 import { runExtraction } from "./extraction/engine";
 import { ingestFile, ingestUrl } from "./ingest";
+import type { Questionnaire } from "./questionnaire";
 import { enqueue } from "./queue";
 import {
   createRun,
@@ -62,7 +63,11 @@ export async function extract(runId: string) {
 export function estimateReprocess(projectId: string, versionId: string, mode: RunMode, sourceIds?: string[]) {
   const version = getVersion(versionId);
   if (!version || version.project_id !== projectId) throw new Error("Versão não encontrada");
-  const qn = loadQuestionnaire(version);
+  return estimateForQuestionnaire(projectId, loadQuestionnaire(version), mode, sourceIds);
+}
+
+/** Estimativa para um questionário qualquer, inclusive um rascunho ainda não salvo (reaproveitamento é por hash). */
+export function estimateForQuestionnaire(projectId: string, qn: Questionnaire, mode: RunMode, sourceIds?: string[]) {
   const sources = listSources(projectId).filter(
     (s) => s.status === "ready" && (!sourceIds || sourceIds.includes(s.id)),
   );

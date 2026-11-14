@@ -30,7 +30,7 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
     router.push("/");
   }
 
-  if (error) return <p className="text-red-600">{error}</p>;
+  if (error) return <p className="text-fault">{error}</p>;
 
   return (
     <div>

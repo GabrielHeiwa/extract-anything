@@ -15,9 +15,51 @@ interface Version {
   schema: Record<string, unknown>;
 }
 
+interface Impact {
+  sources: number;
+  questions: number;
+  toAsk: number;
+  reused: number;
+}
+
 interface Check {
   questions: { key: string; title: string; conditional: boolean; dependsOn: string[] }[];
   diff: { key: string; title: string; kind: string }[];
+  impact: Impact;
+}
+
+const n = (v: number) => v.toLocaleString("pt-BR");
+const plural = (v: number, one: string, many: string) => `${n(v)} ${v === 1 ? one : many}`;
+
+/** O que acontece se esta versão for usada: custo do reprocessamento e destino das respostas removidas. */
+function ImpactSummary({ impact, removed }: { impact: Impact; removed: number }) {
+  return (
+    <div className="grid gap-1.5 rounded-lg border border-[var(--border)] p-3">
+      <div className="font-semibold">Impacto ao reprocessar</div>
+      {impact.sources === 0 ? (
+        <p>Ainda não há conteúdos prontos. Nenhuma pergunta será enviada ao LLM por enquanto.</p>
+      ) : impact.toAsk === 0 ? (
+        <p>
+          Nada a perguntar de novo: as {plural(impact.reused, "resposta", "respostas")} dos{" "}
+          {plural(impact.sources, "conteúdo pronto", "conteúdos prontos")} serão reaproveitadas.
+        </p>
+      ) : (
+        <p>
+          <strong className="tabular-nums">~{plural(impact.toAsk, "pergunta irá", "perguntas irão")} ao LLM</strong> ao reprocessar{" "}
+          {plural(impact.sources, "conteúdo pronto", "conteúdos prontos")}
+          {impact.reused ? <>, {plural(impact.reused, "reaproveitada", "reaproveitadas")}</> : null}. Perguntas condicionais podem reduzir
+          o total.
+        </p>
+      )}
+      {removed > 0 && (
+        <p>
+          {plural(removed, "pergunta removida", "perguntas removidas")}: as respostas já obtidas continuam nas versões anteriores, mas
+          não aparecem no dashboard nem na exportação desta versão.
+        </p>
+      )}
+      <p className="muted text-xs">Salvar não reprocessa nada. Você decide depois de salvar.</p>
+    </div>
+  );
 }
 
 const DIFF_LABEL: Record<string, [Tone, string]> = {
@@ -38,8 +80,9 @@ export default function QuestionnairePage() {
   const [check, setCheck] = useState<Check | null>(null);
   const [problems, setProblems] = useState<{ message: string; list?: string[] } | null>(null);
   const [notes, setNotes] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [saved, setSaved] = useState<{ version: number } | null>(null);
+  const [saving, setSaving] = useState<"activate" | "only" | null>(null);
+  const [saved, setSaved] = useState<{ id: string; version: number; activated: boolean } | null>(null);
+  const [versionError, setVersionError] = useState<string | null>(null);
   const [preview, setPreview] = useState<Record<string, unknown>>({});
 
   const activeId = project?.active_version_id ?? null;
@@ -87,13 +130,15 @@ export default function QuestionnairePage() {
     return base && parsed.schema ? JSON.stringify(base.schema) !== JSON.stringify(parsed.schema) : true;
   }, [versions, activeId, parsed.schema]);
 
-  async function save() {
+  const removedCount = check?.diff.filter((d) => d.kind === "removed").length ?? 0;
+
+  async function save(activate: boolean) {
     if (!parsed.schema) return;
-    setSaving(true);
+    setSaving(activate ? "activate" : "only");
     setSaved(null);
     try {
-      const res = await api(`/api/projects/${id}/versions`, "POST", { schema: parsed.schema, notes, activate: true });
-      setSaved({ version: res.version.version });
+      const res = await api(`/api/projects/${id}/versions`, "POST", { schema: parsed.schema, notes, activate });
+      setSaved({ id: res.version.id, version: res.version.version, activated: activate });
       setNotes("");
       setLoadedFrom(res.version.id);
       setViewing(res.version.id);
@@ -102,7 +147,7 @@ export default function QuestionnairePage() {
     } catch (err) {
       setProblems({ message: (err as Error).message, list: (err as Error & { problems?: string[] }).problems });
     } finally {
-      setSaving(false);
+      setSaving(null);
     }
   }
 
@@ -115,8 +160,18 @@ export default function QuestionnairePage() {
   }
 
   async function activate(v: Version) {
-    await api(`/api/projects/${id}`, "PATCH", { active_version_id: v.id });
-    reloadProject();
+    const current = versions?.find((x) => x.id === activeId);
+    const msg =
+      `Ativar a v${v.version}${current ? ` no lugar da v${current.version}` : ""}?\n\n` +
+      "Novos conteúdos passarão a ser extraídos com ela. Nada é reprocessado agora.";
+    if (!confirm(msg)) return;
+    setVersionError(null);
+    try {
+      await api(`/api/projects/${id}`, "PATCH", { active_version_id: v.id });
+      reloadProject();
+    } catch (err) {
+      setVersionError(`Não foi possível ativar a v${v.version}: ${(err as Error).message}`);
+    }
   }
 
   return (
@@ -126,17 +181,22 @@ export default function QuestionnairePage() {
           {versions?.map((v) => (
             <li
               key={v.id}
+              aria-current={viewing === v.id ? "true" : undefined}
               className={`rounded-lg border p-2 ${viewing === v.id ? "border-[var(--accent)]" : "border-[var(--border)]"}`}
             >
-              <div className="flex items-center justify-between">
-                <button className="font-semibold hover:underline" onClick={() => load(v)}>
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  className="-mx-1 rounded px-1 py-0.5 font-semibold hover:underline"
+                  aria-label={`Abrir v${v.version} no editor`}
+                  onClick={() => load(v)}
+                >
                   v{v.version}
                 </button>
                 {v.id === activeId ? (
                   <Badge tone="green">ativa</Badge>
                 ) : (
-                  <button className="muted text-xs hover:underline" onClick={() => activate(v)}>
-                    ativar
+                  <button className="btn px-2 py-0.5 text-xs" onClick={() => activate(v)}>
+                    Ativar
                   </button>
                 )}
               </div>
@@ -147,6 +207,11 @@ export default function QuestionnairePage() {
             </li>
           ))}
         </ul>
+        {versionError && (
+          <div className="mt-3">
+            <ErrorBox message={versionError} />
+          </div>
+        )}
         <p className="muted mt-3 text-xs">
           Versões são imutáveis. Clique numa versão para usá-la como base de uma nova, ou ative uma versão anterior.
         </p>
@@ -162,6 +227,7 @@ export default function QuestionnairePage() {
       >
         <textarea
           className="input font-mono"
+          aria-label="Questionário em JSON Schema"
           style={{ minHeight: 520, fontSize: 12.5, lineHeight: 1.5 }}
           spellCheck={false}
           value={text}
@@ -211,13 +277,26 @@ export default function QuestionnairePage() {
                 })}
               </ul>
               {changed || textChanged ? (
-                <div className="grid gap-2">
-                  <input className="input" placeholder="Notas da versão (opcional)" value={notes} onChange={(e) => setNotes(e.target.value)} />
-                  <div>
-                    <button className="btn btn-primary" onClick={save} disabled={saving}>
-                      Salvar como nova versão e ativar
+                <div className="grid gap-3">
+                  <ImpactSummary impact={check.impact} removed={removedCount} />
+                  <input
+                    className="input"
+                    aria-label="Notas da versão"
+                    placeholder="Notas da versão (opcional)"
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                  />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button className="btn btn-primary" onClick={() => save(true)} disabled={saving !== null}>
+                      {saving === "activate" ? "Salvando…" : "Salvar e ativar"}
+                    </button>
+                    <button className="btn" onClick={() => save(false)} disabled={saving !== null}>
+                      {saving === "only" ? "Salvando…" : "Só salvar"}
                     </button>
                   </div>
+                  <p className="muted text-xs">
+                    Ativar faz os novos conteúdos usarem esta versão. &ldquo;Só salvar&rdquo; guarda a versão sem mudar a ativa.
+                  </p>
                 </div>
               ) : (
                 <p className="muted">Igual à versão ativa.</p>
@@ -229,8 +308,11 @@ export default function QuestionnairePage() {
         </Card>
 
         {saved && (
-          <Card title={`v${saved.version} salva — reprocessar conteúdos?`}>
-            <ReprocessPanel projectId={id} activeVersionId={activeId} />
+          <Card title={saved.activated ? `v${saved.version} salva e ativada` : `v${saved.version} salva, sem ativar`}>
+            <p className="muted mb-3 text-sm">
+              Os conteúdos já extraídos continuam com as respostas atuais até você reprocessar.
+            </p>
+            <ReprocessPanel projectId={id} activeVersionId={activeId} initialVersionId={saved.id} />
           </Card>
         )}
 

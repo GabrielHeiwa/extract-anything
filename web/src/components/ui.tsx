@@ -3,8 +3,8 @@ import type { ReactNode } from "react";
 
 const TONES = {
   gray: "bg-zinc-500/15 text-zinc-600 dark:text-zinc-300",
-  green: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
-  yellow: "bg-amber-500/15 text-amber-700 dark:text-amber-300",
+  green: "bg-emerald-500/15 text-emerald-800 dark:text-emerald-300",
+  yellow: "bg-amber-500/15 text-amber-800 dark:text-amber-300",
   red: "bg-red-500/15 text-red-700 dark:text-red-300",
   blue: "bg-indigo-500/15 text-indigo-700 dark:text-indigo-300",
 } as const;
@@ -30,6 +30,11 @@ const STATUS: Record<string, [Tone, string]> = {
   not_found: ["yellow", "não encontrada"],
   skipped: ["gray", "não se aplica"],
 };
+
+/** Rótulo em português de um status interno (ex.: "ready" → "pronto"). */
+export function statusLabel(status: string): string {
+  return STATUS[status]?.[1] ?? status;
+}
 
 export function StatusBadge({ status, title }: { status: string | null | undefined; title?: string }) {
   if (!status) return <span className="muted text-xs">—</span>;

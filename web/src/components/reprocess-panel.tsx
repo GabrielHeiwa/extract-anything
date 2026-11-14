@@ -15,15 +15,18 @@ export function ReprocessPanel({
   projectId,
   activeVersionId,
   sourceIds,
+  initialVersionId,
   onDone,
 }: {
   projectId: string;
   activeVersionId: string | null;
   sourceIds?: string[];
+  /** Versão pré-selecionada (ex.: a que acabou de ser salva); padrão: a ativa. */
+  initialVersionId?: string;
   onDone?: () => void;
 }) {
   const { data: versions } = useJson<Version[]>(`/api/projects/${projectId}/versions`);
-  const [versionId, setVersionId] = useState<string>("");
+  const [versionId, setVersionId] = useState<string>(initialVersionId ?? "");
   const [mode, setMode] = useState<"incremental" | "full">("incremental");
   const [activate, setActivate] = useState(true);
   const [estimate, setEstimate] = useState<{ sources: number; questions: number; toAsk: number; reused: number } | null>(null);
@@ -103,7 +106,7 @@ export function ReprocessPanel({
         </p>
       )}
       <ErrorBox message={error} />
-      {message && <p className="text-emerald-600">{message}</p>}
+      {message && <p className="text-ok">{message}</p>}
       <div>
         <button className="btn btn-primary" onClick={run} disabled={busy || !versionId || estimate?.sources === 0}>
           Reprocessar
