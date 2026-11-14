@@ -37,6 +37,18 @@ Abra http://localhost:3000. No primeiro uso, o Docling e o Whisper baixam os mod
 
 Testes de unidade do motor: `cd web && npm test`.
 
+### Trabalhando em vários worktrees (sessões paralelas)
+
+Em um `git worktree` novo, rode uma vez:
+
+```bash
+scripts/setup-worktree.sh          # copia web/.env, instala dependências e reserva portas livres
+./dev.sh                           # sobe nas portas gravadas em .worktree.env (ex.: web :3001, ingestão :8002)
+```
+
+Cada worktree usa um banco próprio em `data/`. Com `--shared-data`, ele usa o banco do worktree principal;
+nesse caso, não rode os dois workers ao mesmo tempo.
+
 ## Questionário (JSON Schema)
 
 - Cada propriedade é uma pergunta. `description` é o texto da pergunta; `type`/`enum`/`items`/`properties` definem o formato da resposta.
