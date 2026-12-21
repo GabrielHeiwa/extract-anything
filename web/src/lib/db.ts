@@ -44,6 +44,11 @@ CREATE TABLE IF NOT EXISTS sources (
   sha256 TEXT,
   status TEXT NOT NULL,            -- queued | normalizing | ready | error
   error TEXT,
+  -- Escopo (lib/connections/escopo.ts): gravado por código na coleta, antes do modelo. scope_status NULL =
+  -- conteúdo enviado à mão, fora das regras de escopo das fontes conectadas.
+  scope TEXT,                      -- JSON { chave: valor } quando resolvido
+  scope_status TEXT,               -- resolved | needs_scope
+  scope_note TEXT,                 -- de onde veio o escopo, ou por que ficou sem
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -113,6 +118,8 @@ CREATE TABLE IF NOT EXISTS connections (
   cursor TEXT,                     -- última data/ID lida na origem
   next_run_at TEXT,
   collecting_since TEXT,           -- trava: coleta em andamento
+  scope_default TEXT NOT NULL DEFAULT '{}',  -- JSON { chave: valor }: escopo padrão de todo item da fonte
+  scope_rules TEXT NOT NULL DEFAULT '[]',    -- JSON [{ label, escopo }]: a regra de label vence o padrão
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -165,6 +172,22 @@ INSERT OR IGNORE INTO superseded_sources (source_id, superseded_at)
     AND EXISTS (SELECT 1 FROM sources s WHERE s.id = ci.source_id);
 `;
 
+/** Colunas que chegaram depois da tabela: bancos antigos ganham a coluna; os novos já nascem com ela. */
+const COLUNAS_NOVAS: [tabela: string, coluna: string, ddl: string][] = [
+  ["sources", "scope", "TEXT"],
+  ["sources", "scope_status", "TEXT"],
+  ["sources", "scope_note", "TEXT"],
+  ["connections", "scope_default", "TEXT NOT NULL DEFAULT '{}'"],
+  ["connections", "scope_rules", "TEXT NOT NULL DEFAULT '[]'"],
+];
+
+function migrate(conn: Database.Database) {
+  for (const [tabela, coluna, ddl] of COLUNAS_NOVAS) {
+    const cols = conn.prepare(`PRAGMA table_info(${tabela})`).all() as { name: string }[];
+    if (!cols.some((c) => c.name === coluna)) conn.exec(`ALTER TABLE ${tabela} ADD COLUMN ${coluna} ${ddl}`);
+  }
+}
+
 const globalForDb = globalThis as unknown as { __eaDb?: Database.Database };
 
 export function db(): Database.Database {
@@ -176,6 +199,13 @@ export function db(): Database.Database {
   conn.pragma("foreign_keys = ON");
   conn.pragma("busy_timeout = 5000");
   conn.exec(SCHEMA_SQL);
+  // A aplicação e o worker podem abrir um banco antigo ao mesmo tempo.
+  conn.transaction(() => {
+    migrate(conn);
+    // Conteúdos coletados antes das regras não podem sair como uploads manuais.
+    conn.exec(`UPDATE sources SET scope_status = 'needs_scope', scope_note = 'coletado antes da configuração de escopo'
+      WHERE scope_status IS NULL AND id IN (SELECT source_id FROM connection_items WHERE source_id IS NOT NULL)`);
+  }).immediate();
   globalForDb.__eaDb = conn;
   return conn;
 }
