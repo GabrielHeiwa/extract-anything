@@ -75,19 +75,23 @@ function mensagemDeErro(status: number, caminho: string, detalhe: string) {
   return `GitHub respondeu ${status} em ${caminho}: ${detalhe}${dica}`;
 }
 
-function proximaPagina(link: string | null): string | null {
+/** Base da API. GITHUB_API_URL serve para GitHub Enterprise e para o GitHub simulado do teste ponta a ponta. */
+export const baseDaApi = (env: ContextoDoColetor["env"]) => (env.GITHUB_API_URL?.trim() || API).replace(/\/+$/, "");
+
+function proximaPagina(link: string | null, base: string): string | null {
   if (!link) return null;
   for (const parte of link.split(",")) {
     const m = parte.match(/<([^>]+)>\s*;\s*rel="next"/);
-    // Só segue para a própria API do GitHub: o token nunca vai para outro endereço.
-    if (m && m[1].startsWith(`${API}/`)) return m[1];
+    // Só segue para a mesma API: o token nunca vai para outro endereço.
+    if (m && m[1].startsWith(`${base}/`)) return m[1];
   }
   return null;
 }
 
 async function paginas<T>(ctx: ContextoDoColetor, token: string, caminho: string, limite = Infinity): Promise<T[]> {
   const out: T[] = [];
-  let url: string | null = `${API}${caminho}`;
+  const base = baseDaApi(ctx.env);
+  let url: string | null = `${base}${caminho}`;
   const rotulo = caminho.split("?")[0];
   while (url && out.length < limite) {
     const res = await ctx.fetch(url, {
@@ -108,7 +112,7 @@ async function paginas<T>(ctx: ContextoDoColetor, token: string, caminho: string
       throw new Error(mensagemDeErro(res.status, rotulo, detalhe));
     }
     out.push(...((await res.json()) as T[]));
-    url = proximaPagina(res.headers.get("link"));
+    url = proximaPagina(res.headers.get("link"), base);
   }
   return out.slice(0, limite);
 }

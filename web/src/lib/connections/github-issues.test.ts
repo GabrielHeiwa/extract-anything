@@ -119,6 +119,25 @@ test("listarNovos: não segue paginação para fora da API do GitHub (o token n�
   assert.equal(chamadas.length, 1);
 });
 
+test("listarNovos: GITHUB_API_URL troca a base (GitHub Enterprise ou simulado) e a paginação fica nela", async () => {
+  const chamadas: string[] = [];
+  const base = "http://127.0.0.1:9999/api/v3";
+  const fetchFalso = (async (input: string | URL | Request) => {
+    const url = String(input);
+    chamadas.push(url);
+    const pagina2 = url.includes("page=2");
+    return new Response(JSON.stringify([issue(pagina2 ? 2 : 1)]), {
+      headers: pagina2 ? {} : { link: `<${base}/repos/dono/repo/issues?page=2>; rel="next"` },
+    });
+  }) as typeof fetch;
+  const itens = await coletorGithubIssues.listarNovos(config, null, {
+    fetch: fetchFalso,
+    env: { ...env, GITHUB_API_URL: `${base}/` },
+  });
+  assert.equal(itens.length, 2);
+  assert.ok(chamadas.every((u) => u.startsWith(`${base}/repos/dono/repo/issues`)));
+});
+
 test("issueEmMarkdown: determinístico (mesma issue, mesmo texto)", () => {
   const i = issue(7, { body: null, labels: [] });
   const a = issueEmMarkdown("dono/repo", i, []);
