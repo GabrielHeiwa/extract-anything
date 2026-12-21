@@ -89,14 +89,21 @@ export function createVersion(projectId: string, schema: unknown, notes = "", ac
 }
 
 // ---------- conteúdos ----------
-export function listSources(projectId: string) {
+/**
+ * Conteúdos do projeto. Versões antigas de itens de fonte conectada (substituídas por uma edição na origem)
+ * ficam fora da lista, do dashboard e do reprocessamento; `includeSuperseded` traz todas.
+ */
+export function listSources(projectId: string, opts: { includeSuperseded?: boolean } = {}) {
+  const superseded = opts.includeSuperseded
+    ? ""
+    : "AND NOT EXISTS (SELECT 1 FROM connection_items ci WHERE ci.source_id = s.id AND ci.superseded_at IS NOT NULL)";
   return db()
     .prepare(
       `SELECT s.*,
         (SELECT r.status FROM runs r WHERE r.source_id = s.id ORDER BY r.created_at DESC LIMIT 1) AS last_run_status,
         (SELECT v.version FROM runs r JOIN schema_versions v ON v.id = r.version_id
            WHERE r.source_id = s.id ORDER BY r.created_at DESC LIMIT 1) AS last_run_version
-       FROM sources s WHERE s.project_id = ? ORDER BY s.created_at DESC`,
+       FROM sources s WHERE s.project_id = ? ${superseded} ORDER BY s.created_at DESC`,
     )
     .all(projectId) as (Source & { last_run_status: string | null; last_run_version: number | null })[];
 }
