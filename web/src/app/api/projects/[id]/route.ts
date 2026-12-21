@@ -27,7 +27,7 @@ export const PATCH = route(async (req, { params }: Params<"id">) => {
 
 export const DELETE = route(async (_req, { params }: Params<"id">) => {
   const { id } = await params;
-  for (const s of listSources(id)) fs.rmSync(path.join(UPLOAD_DIR, s.id), { recursive: true, force: true });
+  for (const s of listSources(id, { includeSuperseded: true })) fs.rmSync(path.join(UPLOAD_DIR, s.id), { recursive: true, force: true });
   deleteProject(id);
   return ok({ deleted: true });
 });

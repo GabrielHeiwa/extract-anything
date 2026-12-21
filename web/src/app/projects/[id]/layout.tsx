@@ -20,6 +20,7 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
     { href: `/projects/${id}`, label: "Conteúdos" },
     { href: `/projects/${id}/questionnaire`, label: "Questionário" },
     { href: `/projects/${id}/dashboard`, label: "Dashboard" },
+    { href: `/projects/${id}/connections`, label: "Fontes conectadas" },
   ];
   const isActive = (href: string) =>
     href === `/projects/${id}` ? pathname === href || pathname.startsWith(`${href}/sources`) : pathname.startsWith(href);
@@ -49,19 +50,26 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
           </button>
         </div>
       </div>
-      <nav className="mb-5 flex gap-1 border-b" style={{ borderColor: "var(--border)" }}>
-        {tabs.map((t) => (
-          <Link
-            key={t.href}
-            href={t.href}
-            className={`-mb-px border-b-2 px-4 py-2 text-sm ${
-              isActive(t.href) ? "border-[var(--accent)] font-semibold" : "muted border-transparent"
-            }`}
-          >
-            {t.label}
-          </Link>
-        ))}
-      </nav>
+      {/* No celular as abas rolam dentro da faixa, sem alargar a página. */}
+      <div className="mb-5 border-b" style={{ borderColor: "var(--border)" }}>
+        <nav className="-mb-px flex gap-1 overflow-x-auto" aria-label="Seções do projeto">
+          {tabs.map((t) => (
+            <Link
+              key={t.href}
+              href={t.href}
+              aria-current={isActive(t.href) ? "page" : undefined}
+              ref={(el) => {
+                if (el && isActive(t.href)) el.scrollIntoView({ block: "nearest", inline: "nearest" });
+              }}
+              className={`shrink-0 whitespace-nowrap border-b-2 px-4 py-2 text-sm focus-visible:[outline-offset:-2px] ${
+                isActive(t.href) ? "border-[var(--accent)] font-semibold" : "muted border-transparent"
+              }`}
+            >
+              {t.label}
+            </Link>
+          ))}
+        </nav>
+      </div>
       {children}
     </div>
   );

@@ -99,6 +99,70 @@ CREATE TABLE IF NOT EXISTS jobs (
   finished_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(type, status, created_at);
+
+-- Fonte conectada: configurada uma vez, coleta sozinha na agenda (lib/connections). Credenciais nunca
+-- entram aqui: ficam no .env.
+CREATE TABLE IF NOT EXISTS connections (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  type TEXT NOT NULL,              -- github-issues (github-prs, pasta, url, whatsapp, canal-openbot depois)
+  name TEXT NOT NULL,
+  config TEXT NOT NULL,            -- JSON (repo, filtros...)
+  interval_min INTEGER NOT NULL,   -- agenda: a cada X minutos
+  paused INTEGER NOT NULL DEFAULT 0,
+  cursor TEXT,                     -- última data/ID lida na origem
+  next_run_at TEXT,
+  collecting_since TEXT,           -- trava: coleta em andamento
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_connections_project ON connections(project_id);
+
+CREATE TABLE IF NOT EXISTS connection_runs (
+  id TEXT PRIMARY KEY,
+  connection_id TEXT NOT NULL REFERENCES connections(id) ON DELETE CASCADE,
+  status TEXT NOT NULL,            -- running | done | error
+  started_at TEXT NOT NULL,
+  finished_at TEXT,
+  new_count INTEGER NOT NULL DEFAULT 0,
+  updated_count INTEGER NOT NULL DEFAULT 0,
+  same_count INTEGER NOT NULL DEFAULT 0,
+  error TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_connection_runs ON connection_runs(connection_id, started_at);
+
+-- Cada versão de um item coletado. Idempotência: (fonte, id_externo, hash); conteúdo editado = nova versão.
+CREATE TABLE IF NOT EXISTS connection_items (
+  id TEXT PRIMARY KEY,
+  connection_id TEXT NOT NULL REFERENCES connections(id) ON DELETE CASCADE,
+  external_id TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  content_hash TEXT NOT NULL,
+  source_id TEXT REFERENCES sources(id) ON DELETE SET NULL,
+  run_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  url TEXT NOT NULL,
+  tags TEXT NOT NULL DEFAULT '[]',
+  external_updated_at TEXT NOT NULL,
+  superseded_at TEXT,              -- preenchido quando chega uma versão mais nova
+  created_at TEXT NOT NULL,
+  UNIQUE (connection_id, external_id, version)
+);
+CREATE INDEX IF NOT EXISTS idx_connection_items_hash ON connection_items(connection_id, external_id, content_hash);
+CREATE INDEX IF NOT EXISTS idx_connection_items_source ON connection_items(source_id);
+
+-- Conteúdos substituídos por uma versão mais nova do mesmo item. Fica fora de connection_items de
+-- propósito: excluir a fonte apaga os itens em cascata, e a versão antiga não pode voltar às listas.
+-- Some só quando o próprio conteúdo é apagado.
+CREATE TABLE IF NOT EXISTS superseded_sources (
+  source_id TEXT PRIMARY KEY REFERENCES sources(id) ON DELETE CASCADE,
+  superseded_at TEXT NOT NULL
+);
+-- Bancos que já tinham versões substituídas antes desta tabela existir.
+INSERT OR IGNORE INTO superseded_sources (source_id, superseded_at)
+  SELECT ci.source_id, ci.superseded_at FROM connection_items ci
+  WHERE ci.superseded_at IS NOT NULL AND ci.source_id IS NOT NULL
+    AND EXISTS (SELECT 1 FROM sources s WHERE s.id = ci.source_id);
 `;
 
 const globalForDb = globalThis as unknown as { __eaDb?: Database.Database };
