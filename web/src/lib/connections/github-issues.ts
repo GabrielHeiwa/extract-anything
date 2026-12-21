@@ -2,7 +2,8 @@
  * Coletor `github-issues`: cada issue (com os comentários em ordem) vira um markdown.
  * O token vem só do ambiente (GITHUB_TOKEN no web/.env); nunca do banco, da API ou da tela.
  */
-import { ConfigInvalida, type Coletor, type ContextoDoColetor, type ItemColetado } from "./types";
+import { repoGithubValido } from "./github-repo";
+import { ConfigInvalida, type Coletor, type ContextoDoColetor, type ItemColetado, type ListaDoColetor } from "./types";
 
 export interface ConfigGithubIssues {
   /** "dono/nome" */
@@ -13,7 +14,10 @@ export interface ConfigGithubIssues {
 }
 
 const API = "https://api.github.com";
-/** Teto por coleta. A lista vem em ordem de atualização, então o resto entra na próxima coleta pelo cursor. */
+/**
+ * Teto de itens lidos por coleta (issues e pull requests juntos, antes do filtro). A lista vem em ordem de
+ * atualização, então o resto entra na próxima coleta pelo cursor.
+ */
 export const MAX_ISSUES_POR_COLETA = 500;
 export const FALTA_TOKEN =
   "Falta GITHUB_TOKEN no web/.env. O coletor github-issues precisa de um token com leitura de issues do repositório.";
@@ -44,13 +48,11 @@ export interface GhComment {
   created_at: string;
 }
 
-const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
-
 export function validarConfigGithubIssues(raw: unknown): ConfigGithubIssues {
   const problems: string[] = [];
   const c = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const repo = typeof c.repo === "string" ? c.repo.trim() : "";
-  if (!REPO_RE.test(repo)) problems.push('config.repo: use o formato "dono/nome"');
+  if (!repoGithubValido(repo)) problems.push('config.repo: use o formato "dono/nome"');
   const labels = c.labels ?? [];
   if (!Array.isArray(labels) || labels.some((l) => typeof l !== "string" || !l.trim() || l.includes(","))) {
     problems.push("config.labels: lista de nomes de label (sem vírgula)");
@@ -142,16 +144,18 @@ export function issueEmMarkdown(repo: string, issue: GhIssue, comentarios: GhCom
 export const coletorGithubIssues: Coletor<ConfigGithubIssues> = {
   tipo: "github-issues",
   validarConfig: validarConfigGithubIssues,
-  async listarNovos(config, cursor, ctx): Promise<ItemColetado[]> {
+  async listarNovos(config, cursor, ctx): Promise<ListaDoColetor> {
     const token = ctx.env.GITHUB_TOKEN?.trim();
     if (!token) throw new Error(FALTA_TOKEN);
     const params = new URLSearchParams({ state: config.estado, sort: "updated", direction: "asc", per_page: "100" });
     if (config.labels.length) params.set("labels", config.labels.join(","));
     if (cursor) params.set("since", cursor);
+    const lidos = await paginas<GhIssue>(ctx, token, `/repos/${config.repo}/issues?${params}`, MAX_ISSUES_POR_COLETA);
+    // O cursor anda por tudo o que foi lido, inclusive os pull requests descartados abaixo: se o teto
+    // só trouxer PRs, a próxima coleta começa depois deles em vez de ler os mesmos de novo.
+    const ate = lidos.reduce<string | null>((max, i) => (!max || i.updated_at > max ? i.updated_at : max), null);
     // A API de issues também devolve pull requests; eles ficam para o coletor github-prs.
-    const issues = (
-      await paginas<GhIssue>(ctx, token, `/repos/${config.repo}/issues?${params}`, MAX_ISSUES_POR_COLETA)
-    ).filter((i) => !i.pull_request);
+    const issues = lidos.filter((i) => !i.pull_request);
     const itens: ItemColetado[] = [];
     for (const issue of issues) {
       const comentarios =
@@ -167,6 +171,6 @@ export const coletorGithubIssues: Coletor<ConfigGithubIssues> = {
         atualizado_em: issue.updated_at,
       });
     }
-    return itens;
+    return { itens, cursor: ate };
   },
 };

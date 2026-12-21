@@ -213,7 +213,16 @@ export function latestItem(connectionId: string, externalId: string) {
 export function insertItemVersion(i: Omit<ConnectionItemRow, "id" | "superseded_at" | "created_at">, previousId?: string) {
   const ts = now();
   const tx = db().transaction(() => {
-    if (previousId) db().prepare("UPDATE connection_items SET superseded_at = ? WHERE id = ?").run(ts, previousId);
+    if (previousId) {
+      db().prepare("UPDATE connection_items SET superseded_at = ? WHERE id = ?").run(ts, previousId);
+      // O "substituído" que as listas olham mora no conteúdo, e sobrevive à exclusão da fonte.
+      db()
+        .prepare(
+          `INSERT OR IGNORE INTO superseded_sources (source_id, superseded_at)
+           SELECT source_id, ? FROM connection_items WHERE id = ? AND source_id IS NOT NULL`,
+        )
+        .run(ts, previousId);
+    }
     db()
       .prepare(
         `INSERT INTO connection_items (id, connection_id, external_id, version, content_hash, source_id, run_id, title, url, tags,

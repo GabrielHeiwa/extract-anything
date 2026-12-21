@@ -28,7 +28,7 @@ test("listarNovos: pagina, ignora pull requests e monta o markdown com os coment
   const gh = githubFalso(
     [
       issue(1),
-      issue(2, { comments: 2, labels: [{ name: "cliente:kaisen" }, "tipo:feature"] }),
+      issue(2, { comments: 2, labels: [{ name: "cliente:exemplo" }, "tipo:feature"] }),
       issue(3, { pull_request: { url: "x" } }),
       issue(4),
     ],
@@ -40,7 +40,7 @@ test("listarNovos: pagina, ignora pull requests e monta o markdown com os coment
     },
   );
   gh.porPagina = 2;
-  const itens = await coletorGithubIssues.listarNovos(config, null, { fetch: gh.fetch, env });
+  const { itens } = await coletorGithubIssues.listarNovos(config, null, { fetch: gh.fetch, env });
 
   assert.deepEqual(
     itens.map((i) => i.id_externo),
@@ -49,10 +49,10 @@ test("listarNovos: pagina, ignora pull requests e monta o markdown com os coment
   const dois = itens[1];
   assert.equal(dois.titulo, "dono/repo#2 Issue 2");
   assert.equal(dois.url, "https://github.com/dono/repo/issues/2");
-  assert.deepEqual(dois.tags, ["cliente:kaisen", "tipo:feature"]);
+  assert.deepEqual(dois.tags, ["cliente:exemplo", "tipo:feature"]);
   assert.equal(dois.atualizado_em, "2026-12-02T12:00:00Z");
   assert.match(dois.conteudo!, /^# Issue 2\n/);
-  assert.match(dois.conteudo!, /Labels: cliente:kaisen, tipo:feature/);
+  assert.match(dois.conteudo!, /Labels: cliente:exemplo, tipo:feature/);
   assert.ok(dois.conteudo!.indexOf("primeiro") < dois.conteudo!.indexOf("segundo"));
   assert.match(dois.conteudo!, /## Comentários \(2\)/);
 
@@ -73,7 +73,7 @@ test("listarNovos: pagina, ignora pull requests e monta o markdown com os coment
 
 test("listarNovos: manda o cursor como since e o filtro de labels", async () => {
   const gh = githubFalso([issue(1), issue(5, { labels: [{ name: "a" }, { name: "b" }] })]);
-  const itens = await coletorGithubIssues.listarNovos(
+  const { itens } = await coletorGithubIssues.listarNovos(
     { ...config, labels: ["a", "b"] },
     "2026-12-03T00:00:00Z",
     { fetch: gh.fetch, env },
@@ -85,6 +85,21 @@ test("listarNovos: manda o cursor como since e o filtro de labels", async () => 
   const q = new URL(gh.chamadas[0].url).searchParams;
   assert.equal(q.get("since"), "2026-12-03T00:00:00Z");
   assert.equal(q.get("labels"), "a,b");
+});
+
+test("listarNovos: o cursor anda também pelos pull requests descartados", async () => {
+  const gh = githubFalso([issue(1, { pull_request: {} }), issue(2, { pull_request: {} })]);
+  const lista = await coletorGithubIssues.listarNovos(config, null, { fetch: gh.fetch, env });
+  assert.deepEqual(lista.itens, []);
+  assert.equal(lista.cursor, "2026-12-02T12:00:00Z");
+  // Nada lido: o cursor não anda.
+  assert.equal((await coletorGithubIssues.listarNovos(config, null, { fetch: githubFalso([]).fetch, env })).cursor, null);
+});
+
+test("validarConfig: recusa repo com '..', '.' ou fora do formato dono/nome", () => {
+  for (const repo of ["../..", "dono/..", "dono/.", "../repo", "dono/repo/x", "dono/repo?x=1", "-dono/repo", ""]) {
+    assert.throws(() => validarConfigGithubIssues({ repo }), ConfigInvalida, repo);
+  }
 });
 
 test("listarNovos: sem GITHUB_TOKEN falha com mensagem clara e não chama o GitHub", async () => {
@@ -114,7 +129,7 @@ test("listarNovos: não segue paginação para fora da API do GitHub (o token n�
       headers: { link: '<https://outro-site.example/roubar?page=2>; rel="next"' },
     });
   }) as typeof fetch;
-  const itens = await coletorGithubIssues.listarNovos(config, null, { fetch: fetchFalso, env });
+  const { itens } = await coletorGithubIssues.listarNovos(config, null, { fetch: fetchFalso, env });
   assert.equal(itens.length, 1);
   assert.equal(chamadas.length, 1);
 });
@@ -130,7 +145,7 @@ test("listarNovos: GITHUB_API_URL troca a base (GitHub Enterprise ou simulado) e
       headers: pagina2 ? {} : { link: `<${base}/repos/dono/repo/issues?page=2>; rel="next"` },
     });
   }) as typeof fetch;
-  const itens = await coletorGithubIssues.listarNovos(config, null, {
+  const { itens } = await coletorGithubIssues.listarNovos(config, null, {
     fetch: fetchFalso,
     env: { ...env, GITHUB_API_URL: `${base}/` },
   });

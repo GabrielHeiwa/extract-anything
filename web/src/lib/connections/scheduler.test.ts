@@ -34,7 +34,7 @@ function coletorFalso(itens: ItemColetado[] = []) {
       async listarNovos() {
         c.chamadas++;
         if (c.segurar) await new Promise<void>((r) => (soltar = r));
-        return itens;
+        return { itens, cursor: null };
       },
     } as Coletor<unknown>,
   };

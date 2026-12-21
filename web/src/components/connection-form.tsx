@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { ErrorBox } from "@/components/ui";
+import { normalizarRepo, repoGithubValido } from "@/lib/connections/github-repo";
 
 /** Situação das issues que a fonte traz do GitHub. */
 export type IssueState = "open" | "closed" | "all";
@@ -25,8 +26,6 @@ export function agendaLabel(min: number) {
   return min % 60 === 0 ? `a cada ${min / 60} h` : `a cada ${min} min`;
 }
 
-const REPO = /^[\w.-]+\/[\w.-]+$/;
-
 /** Formulário de criar ou editar uma fonte do GitHub Issues. Não pede token: ele fica no servidor. */
 export function ConnectionForm({
   initial,
@@ -46,8 +45,8 @@ export function ConnectionForm({
   const [error, setError] = useState<string | null>(null);
   const [problems, setProblems] = useState<string[] | undefined>();
 
-  const repoLimpo = repo.trim().replace(/^https?:\/\/github\.com\//, "").replace(/\/+$/, "");
-  const repoInvalido = repoLimpo !== "" && !REPO.test(repoLimpo);
+  const repoLimpo = normalizarRepo(repo);
+  const repoInvalido = repoLimpo !== "" && !repoGithubValido(repoLimpo);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();

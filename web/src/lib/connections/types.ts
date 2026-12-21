@@ -82,7 +82,17 @@ export interface Coletor<C> {
   /** Valida a configuração vinda da API. Lança `ConfigInvalida` com a lista de problemas. */
   validarConfig(raw: unknown): C;
   /** Itens criados ou alterados desde o cursor (null = desde o início), em ordem de atualização. */
-  listarNovos(config: C, cursor: string | null, ctx: ContextoDoColetor): Promise<ItemColetado[]>;
+  listarNovos(config: C, cursor: string | null, ctx: ContextoDoColetor): Promise<ListaDoColetor>;
+}
+
+export interface ListaDoColetor {
+  itens: ItemColetado[];
+  /**
+   * Até onde a origem foi lida (maior data de atualização vista), contando o que o coletor descartou
+   * (ex.: pull requests na lista de issues). null = não andou. Sem isso, uma página só de descartados
+   * deixaria o cursor parado e a coleta presa nela para sempre.
+   */
+  cursor: string | null;
 }
 
 export class ConfigInvalida extends Error {

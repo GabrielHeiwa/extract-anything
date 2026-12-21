@@ -96,7 +96,7 @@ export function createVersion(projectId: string, schema: unknown, notes = "", ac
 export function listSources(projectId: string, opts: { includeSuperseded?: boolean } = {}) {
   const superseded = opts.includeSuperseded
     ? ""
-    : "AND NOT EXISTS (SELECT 1 FROM connection_items ci WHERE ci.source_id = s.id AND ci.superseded_at IS NOT NULL)";
+    : "AND NOT EXISTS (SELECT 1 FROM superseded_sources ss WHERE ss.source_id = s.id)";
   return db()
     .prepare(
       `SELECT s.*,
@@ -214,6 +214,8 @@ export function latestDoneRuns(versionId: string) {
       `SELECT * FROM (
          SELECT r.*, ROW_NUMBER() OVER (PARTITION BY r.source_id ORDER BY r.created_at DESC) AS rn
          FROM runs r WHERE r.version_id = ? AND r.status = 'done'
+           -- Versão antiga de item de fonte conectada não conta no dashboard nem na tabela/CSV.
+           AND NOT EXISTS (SELECT 1 FROM superseded_sources ss WHERE ss.source_id = r.source_id)
        ) WHERE rn = 1`,
     )
     .all(versionId) as Run[];

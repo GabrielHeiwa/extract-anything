@@ -150,6 +150,19 @@ CREATE TABLE IF NOT EXISTS connection_items (
 );
 CREATE INDEX IF NOT EXISTS idx_connection_items_hash ON connection_items(connection_id, external_id, content_hash);
 CREATE INDEX IF NOT EXISTS idx_connection_items_source ON connection_items(source_id);
+
+-- Conteúdos substituídos por uma versão mais nova do mesmo item. Fica fora de connection_items de
+-- propósito: excluir a fonte apaga os itens em cascata, e a versão antiga não pode voltar às listas.
+-- Some só quando o próprio conteúdo é apagado.
+CREATE TABLE IF NOT EXISTS superseded_sources (
+  source_id TEXT PRIMARY KEY REFERENCES sources(id) ON DELETE CASCADE,
+  superseded_at TEXT NOT NULL
+);
+-- Bancos que já tinham versões substituídas antes desta tabela existir.
+INSERT OR IGNORE INTO superseded_sources (source_id, superseded_at)
+  SELECT ci.source_id, ci.superseded_at FROM connection_items ci
+  WHERE ci.superseded_at IS NOT NULL AND ci.source_id IS NOT NULL
+    AND EXISTS (SELECT 1 FROM sources s WHERE s.id = ci.source_id);
 `;
 
 const globalForDb = globalThis as unknown as { __eaDb?: Database.Database };

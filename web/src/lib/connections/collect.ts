@@ -117,14 +117,17 @@ export async function coletar(connectionId: string, deps: DepsDaColeta = {}) {
   try {
     const coletor = coletorDe(conn.type, deps.coletores ?? COLETORES);
     const config = coletor.validarConfig(parseJson(conn.config, {}));
-    const itens = await coletor.listarNovos(config, conn.cursor, { fetch: deps.fetch ?? fetch, env });
-    for (const item of itens) {
+    const lista = await coletor.listarNovos(config, conn.cursor, { fetch: deps.fetch ?? fetch, env });
+    for (const item of lista.itens) {
       const r = await gravarItem(conn, runId, item);
       if (r === "novo") counts.novos++;
       else if (r === "atualizado") counts.atualizados++;
       else counts.iguais++;
       if (!cursor || item.atualizado_em > cursor) cursor = item.atualizado_em;
     }
+    // Tudo gravado: o cursor pula também o que o coletor leu e descartou. Com erro no meio, fica no
+    // último item gravado, e a próxima coleta retoma dali.
+    if (lista.cursor && (!cursor || lista.cursor > cursor)) cursor = lista.cursor;
   } catch (err) {
     erro = semSegredos((err as Error).message || String(err), env);
   } finally {
