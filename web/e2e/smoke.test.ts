@@ -211,11 +211,27 @@ test("site (trafilatura): página raspada e classificada como 'outro'", async ()
 test("dashboard e exportação CSV refletem as três fontes", async () => {
   const dash = await call("GET", `/api/projects/${projectId}/dashboard`);
   assert.ok(dash.totals, "dashboard sem totais");
+
+  // Conteúdo enviado à mão nasce sem escopo: fica fora do CSV até uma pessoa decidir.
+  const ids = [sources.contrato, sources.proposta, sources.site].sort();
+  const semEscopo = await fetch(`${stack.web}/api/projects/${projectId}/export`);
+  assert.equal(semEscopo.status, 200);
+  assert.equal(semEscopo.headers.get("x-fora-sem-escopo"), "3");
+  const soCabecalho = (await semEscopo.text()).replace(/^\uFEFF/, "").split("\r\n");
+  assert.equal(soCabecalho.length, 1, soCabecalho.join("\n"));
+  assert.match(soCabecalho[0], /^conteudo;tipo;escopo;/);
+  const pendentes = await call<any[]>("GET", `/api/projects/${projectId}/pending-scope`);
+  assert.deepEqual(pendentes.map((p) => p.source_id).sort(), ids);
+
+  for (const id of ids) await call("POST", `/api/sources/${id}`, { action: "scope", escopo: { projeto: "demo" } }, [200]);
+  await call("POST", `/api/sources/${sources.contrato}`, { action: "scope", escopo: { projeto: "outro" } }, [409]);
+
   const csv = await call<string>("GET", `/api/projects/${projectId}/export`);
   const lines = csv.replace(/^﻿/, "").split("\r\n");
   assert.equal(lines.length, 4, csv);
   assert.match(lines[0], /^conteudo;tipo;/);
   assert.ok(lines.some((l) => l.startsWith("contrato.txt;document;") && l.includes("12500")), csv);
+  assert.deepEqual(lines.slice(1).map((l) => l.split(";")[2]), ["projeto=demo", "projeto=demo", "projeto=demo"], csv);
 });
 
 test("revisão humana sobrevive a uma nova versão; só a pergunta alterada vai ao LLM", async () => {
