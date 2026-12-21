@@ -146,10 +146,12 @@ export interface Conexao {
 /** Escopo gravado no conteúdo do item. null em `escopo_estado` = o conteúdo foi apagado do projeto. */
 export type EstadoDoEscopo = "resolvido" | "precisa";
 
-/** Item da fonte que ficou sem escopo e espera uma decisão humana. */
+/** Conteúdo que ficou sem escopo e espera uma decisão humana (de fonte conectada, upload manual ou site). */
 export interface ItemSemEscopo {
   source_id: string;
-  /** null se a fonte conectada foi apagada depois da coleta. */
+  /** Upload manual ou site, fora das fontes conectadas. */
+  enviado_a_mao: boolean;
+  /** null se veio à mão ou se a fonte conectada foi apagada depois da coleta. */
   conexao_id: string | null;
   conexao_nome: string | null;
   id_externo: string | null;

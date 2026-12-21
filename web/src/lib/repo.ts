@@ -1,6 +1,6 @@
 /** Acesso a dados (SQLite). */
 import type { Escopo } from "./connections/escopo";
-import { db, newId, now, parseJson } from "./db";
+import { ESCOPO_DO_ENVIO_MANUAL, db, newId, now, parseJson } from "./db";
 import { parseQuestionnaire, type Questionnaire } from "./questionnaire";
 import type {
   AnswerRow,
@@ -124,11 +124,15 @@ export function insertSource(s: {
   mime?: string | null;
   size?: number | null;
   sha256?: string | null;
-  /** Escopo decidido por código na coleta. Vai no mesmo INSERT: o conteúdo já nasce com ele, antes de qualquer extração. */
+  /**
+   * Escopo decidido por código na coleta. Vai no mesmo INSERT: o conteúdo já nasce com ele, antes de qualquer extração.
+   * Sem ele (upload manual ou site), o conteúdo nasce em "precisa de escopo" e fica fora do CSV até alguém decidir.
+   */
   scope?: { status: ScopeStatus; escopo: Escopo | null; note: string };
 }): Source {
   const id = s.id ?? newId();
   const ts = now();
+  const scope = s.scope ?? { status: "needs_scope", escopo: null, note: ESCOPO_DO_ENVIO_MANUAL };
   db()
     .prepare(
       `INSERT INTO sources (id, project_id, kind, name, origin, file_path, mime, size, sha256, status,
@@ -145,9 +149,9 @@ export function insertSource(s: {
       s.mime ?? null,
       s.size ?? null,
       s.sha256 ?? null,
-      s.scope?.escopo ? JSON.stringify(s.scope.escopo) : null,
-      s.scope?.status ?? null,
-      s.scope?.note ?? null,
+      scope.escopo ? JSON.stringify(scope.escopo) : null,
+      scope.status,
+      scope.note,
       ts,
       ts,
     );

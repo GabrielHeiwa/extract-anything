@@ -44,8 +44,8 @@ CREATE TABLE IF NOT EXISTS sources (
   sha256 TEXT,
   status TEXT NOT NULL,            -- queued | normalizing | ready | error
   error TEXT,
-  -- Escopo (lib/connections/escopo.ts): gravado por código na coleta, antes do modelo. scope_status NULL =
-  -- conteúdo enviado à mão, fora das regras de escopo das fontes conectadas.
+  -- Escopo (lib/connections/escopo.ts): gravado por código na coleta, antes do modelo. Upload manual e site
+  -- nascem em needs_scope. Só sai no CSV o que estiver resolved.
   scope TEXT,                      -- JSON { chave: valor } quando resolvido
   scope_status TEXT,               -- resolved | needs_scope
   scope_note TEXT,                 -- de onde veio o escopo, ou por que ficou sem
@@ -188,6 +188,17 @@ function migrate(conn: Database.Database) {
   }
 }
 
+/** Motivo gravado no upload manual e no site, que nascem sem escopo. */
+export const ESCOPO_DO_ENVIO_MANUAL = "enviado à mão: defina o escopo para o item entrar no CSV";
+
+/**
+ * Item coletado de fonte conectada, mesmo depois que a fonte foi excluída e connection_items sumiu junto:
+ * URL em origin fora de kind web (upload manual grava o nome do arquivo, que não tem "/", e site usa kind web).
+ */
+export const sqlFoiColetado = (t = "") =>
+  `(${t}id IN (SELECT source_id FROM connection_items WHERE source_id IS NOT NULL)
+  OR (${t}kind <> 'web' AND (${t}origin LIKE 'http://%' OR ${t}origin LIKE 'https://%')))`;
+
 const globalForDb = globalThis as unknown as { __eaDb?: Database.Database };
 
 export function db(): Database.Database {
@@ -202,14 +213,12 @@ export function db(): Database.Database {
   // A aplicação e o worker podem abrir um banco antigo ao mesmo tempo.
   conn.transaction(() => {
     migrate(conn);
-    // Conteúdos coletados antes das regras não podem sair como uploads manuais. Se a fonte já tinha sido
-    // excluída, connection_items sumiu junto; o item coletado se reconhece pela URL em origin fora de kind
-    // web (upload manual grava o nome do arquivo, que não tem "/", e site usa kind web).
+    // Nenhum conteúdo anterior ao escopo sai no CSV sem decisão: coletados, uploads manuais e sites.
     conn.exec(`UPDATE sources SET scope_status = 'needs_scope', scope_note = 'coletado antes da configuração de escopo'
-      WHERE scope_status IS NULL AND (
-        id IN (SELECT source_id FROM connection_items WHERE source_id IS NOT NULL)
-        OR (kind <> 'web' AND (origin LIKE 'http://%' OR origin LIKE 'https://%'))
-      )`);
+      WHERE scope_status IS NULL AND ${sqlFoiColetado()}`);
+    conn
+      .prepare(`UPDATE sources SET scope_status = 'needs_scope', scope_note = ? WHERE scope_status IS NULL`)
+      .run(ESCOPO_DO_ENVIO_MANUAL);
   }).immediate();
   globalForDb.__eaDb = conn;
   return conn;

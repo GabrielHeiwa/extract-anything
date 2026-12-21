@@ -94,9 +94,9 @@ function ItemPendente({ item, projectId, compacto }: { item: PendingItem; projec
         {item.titulo}
       </Link>
       <div className="muted text-xs">
-        {item.conexao_nome ?? "fonte removida"}
-        {item.tags.length ? ` · rótulos: ${item.tags.join(", ")}` : " · sem rótulos"}
-        {compacto ? ` · coletado ${formatDate(item.coletado_em)}` : ""}
+        {item.enviado_a_mao ? "enviado à mão" : (item.conexao_nome ?? "fonte removida")}
+        {item.enviado_a_mao ? "" : item.tags.length ? ` · rótulos: ${item.tags.join(", ")}` : " · sem rótulos"}
+        {compacto ? ` · recebido ${formatDate(item.coletado_em)}` : ""}
       </div>
     </div>
   );
@@ -146,7 +146,7 @@ export function PrecisamDeEscopo({ projectId, largo, onDecidido }: { projectId: 
                 <tr>
                   <th>Item</th>
                   <th>Por que ficou sem escopo</th>
-                  <th>Coletado</th>
+                  <th>Recebido</th>
                   <th className="w-[22rem]">Decidir escopo</th>
                 </tr>
               </thead>

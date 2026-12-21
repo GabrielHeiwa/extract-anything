@@ -2,8 +2,7 @@ import { Badge } from "@/components/ui";
 import { formatarEscopo, formatarEscopoGravado, type Escopo } from "@/lib/connections/escopo";
 
 /**
- * A linha de escopo embaixo do nome de um conteúdo. Conteúdo enviado à mão não tem escopo
- * e não mostra nada; o que chegou de uma fonte mostra o escopo ou o aviso âmbar.
+ * A linha de escopo embaixo do nome de um conteúdo: o escopo, ou o aviso âmbar enquanto ele não for decidido.
  */
 export function EscopoDoConteudo({
   escopo,

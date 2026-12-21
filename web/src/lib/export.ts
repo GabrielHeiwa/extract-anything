@@ -2,8 +2,8 @@
  * Exportação CSV do projeto (separador ";" para abrir direto no Excel em pt-BR).
  *
  * O escopo vai em toda linha, numa coluna obrigatória logo depois do tipo. Ele vem do conteúdo (gravado por
- * código na coleta, antes do modelo), nunca das respostas. Item de fonte conectada que ainda precisa de escopo
- * não sai: fica na tela "Precisam de escopo" até alguém decidir.
+ * código na coleta, antes do modelo), nunca das respostas. Item sem escopo resolvido não sai, venha de fonte
+ * conectada, upload manual ou site: fica na tela "Precisam de escopo" até alguém decidir.
  */
 import { formatarEscopo } from "./connections/escopo";
 import { tableData } from "./dashboard";
@@ -18,9 +18,7 @@ const colunaDaPergunta = (key: string) => (key === "escopo" ? "escopo__pergunta"
 
 export function csvDoProjeto(projectId: string, versionId: string) {
   const { columns, rows } = tableData(projectId, versionId);
-  const exportaveis = rows.filter((r) =>
-    r.escopoEstado === null || (r.escopoEstado === "resolved" && !!formatarEscopo(r.escopo)),
-  );
+  const exportaveis = rows.filter((r) => r.escopoEstado === "resolved" && !!formatarEscopo(r.escopo));
   const header = [
     "conteudo",
     "tipo",

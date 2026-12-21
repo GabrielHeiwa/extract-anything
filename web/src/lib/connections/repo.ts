@@ -1,5 +1,5 @@
 /** Acesso a dados das fontes conectadas (tabelas connections, connection_runs e connection_items em db.ts). */
-import { db, newId, now, parseJson } from "../db";
+import { db, newId, now, parseJson, sqlFoiColetado } from "../db";
 import type { Source } from "../types";
 import { coletorDe, COLETORES, type Coletores } from "./collectors";
 import { resolverEscopo, validarEscopo, validarRegras, type Escopo, type RegraDeEscopo } from "./escopo";
@@ -181,12 +181,13 @@ export function reavaliarPendentes(connectionId: string) {
   return resolvidos;
 }
 
-/** Itens de fontes conectadas do projeto que esperam uma decisão de escopo (os mais recentes primeiro). */
+/** Conteúdos do projeto que esperam uma decisão de escopo, coletados ou enviados à mão (os mais recentes primeiro). */
 export function listarPendentesDeEscopo(projectId: string): ItemSemEscopo[] {
   const rows = db()
     .prepare(
       // A partir do conteúdo: se a fonte foi apagada, o item continua aqui (e fora da exportação) até alguém decidir.
       `SELECT s.id AS source_id, s.name, s.origin, s.scope_note, s.created_at,
+              NOT ${sqlFoiColetado("s.")} AS enviado_a_mao,
               c.id AS connection_id, c.name AS connection_name, ci.external_id, ci.title, ci.tags
        FROM sources s
        LEFT JOIN connection_items ci ON ci.source_id = s.id
@@ -201,6 +202,7 @@ export function listarPendentesDeEscopo(projectId: string): ItemSemEscopo[] {
     origin: string;
     scope_note: string | null;
     created_at: string;
+    enviado_a_mao: number;
     connection_id: string | null;
     connection_name: string | null;
     external_id: string | null;
@@ -209,6 +211,7 @@ export function listarPendentesDeEscopo(projectId: string): ItemSemEscopo[] {
   }[];
   return rows.map((r) => ({
     source_id: r.source_id,
+    enviado_a_mao: r.enviado_a_mao === 1,
     conexao_id: r.connection_id,
     conexao_nome: r.connection_name,
     id_externo: r.external_id,

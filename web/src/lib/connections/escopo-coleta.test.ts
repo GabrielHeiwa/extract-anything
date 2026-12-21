@@ -139,31 +139,42 @@ function extracaoConcluida(projectId: string) {
   return v.id;
 }
 
-test("exportação: item sem escopo fica fora; o escopo é coluna obrigatória; a decisão libera o item", async () => {
+test("exportação: item sem escopo fica fora, coletado ou enviado à mão; o escopo é coluna obrigatória; a decisão libera o item", async () => {
   const { projectId, connectionId } = novaFonte({ regras_escopo: REGRAS });
   await coletar(connectionId, {
     fetch: githubFalso([issue(1, { labels: [label("cliente:acme")] }), issue(2)]).fetch,
     env,
   });
-  // Conteúdo enviado à mão: fora das regras de escopo das fontes conectadas, continua sendo exportado.
-  repo.insertSource({ projectId, kind: "document", name: "manual.txt", origin: "manual.txt" });
+  // Upload manual e site também nascem sem escopo e ficam fora até alguém decidir.
+  const manual = repo.insertSource({ projectId, kind: "document", name: "manual.txt", origin: "manual.txt" });
+  const site = repo.insertSource({ projectId, kind: "web", name: "https://exemplo.test/pagina", origin: "https://exemplo.test/pagina" });
   const versionId = extracaoConcluida(projectId);
 
   const antes = csvDoProjeto(projectId, versionId);
   const linhas = antes.csv.replace(/^\uFEFF/, "").split("\r\n");
   assert.equal(linhas[0], "conteudo;tipo;escopo;assunto;assunto__confianca");
-  assert.equal(antes.foraSemEscopo, 1);
-  assert.equal(antes.exportados, 2);
-  assert.equal(linhas.length, 3);
+  assert.equal(antes.foraSemEscopo, 3);
+  assert.equal(antes.exportados, 1);
+  assert.equal(linhas.length, 2);
   assert.ok(linhas.some((l) => l.startsWith("dono/repo#1 Issue 1;document;cliente=acme;")));
-  assert.ok(linhas.some((l) => l.startsWith("manual.txt;document;;")));
-  assert.ok(!antes.csv.includes("Issue 2"), "o item sem escopo não sai em nenhuma linha");
+  for (const nome of ["Issue 2", "manual.txt", "exemplo.test"]) assert.ok(!antes.csv.includes(nome), `${nome} sem escopo não sai`);
+
+  const pendentes = conns.listarPendentesDeEscopo(projectId);
+  assert.deepEqual(
+    pendentes.map((p) => [p.titulo, p.enviado_a_mao]).sort(),
+    [["dono/repo#2 Issue 2", false], ["https://exemplo.test/pagina", true], ["manual.txt", true]],
+  );
+  assert.ok(pendentes.filter((p) => p.enviado_a_mao).every((p) => /enviado à mão/.test(p.motivo)));
 
   const pendente = fontePorTitulo(projectId, 2);
   assert.equal(repo.decideScope(pendente.id, { cliente: "acme", projeto: "demo" }, "decidido por uma pessoa na tela"), true);
+  assert.equal(repo.decideScope(manual.id, { projeto: "demo" }, "decidido por uma pessoa na tela"), true);
+  assert.equal(repo.decideScope(site.id, { projeto: "site" }, "decidido por uma pessoa na tela"), true);
   const depois = csvDoProjeto(projectId, versionId);
   assert.equal(depois.foraSemEscopo, 0);
   assert.ok(depois.csv.includes("dono/repo#2 Issue 2;document;cliente=acme, projeto=demo;"));
+  assert.ok(depois.csv.includes("manual.txt;document;projeto=demo;"));
+  assert.ok(depois.csv.includes("https://exemplo.test/pagina;web;projeto=site;"));
   assert.equal(conns.listarPendentesDeEscopo(projectId).length, 0);
 });
 
@@ -174,8 +185,10 @@ test("decisão: só vale para item que espera escopo", async () => {
   assert.equal(repo.decideScope(resolvido.id, { projeto: "outro" }, "x"), false);
   assert.deepEqual(repo.scopeOf(repo.getSource(resolvido.id)!), { projeto: "demo" });
   const manual = repo.insertSource({ projectId, kind: "document", name: "manual.txt", origin: "manual.txt" });
-  assert.equal(repo.decideScope(manual.id, { projeto: "demo" }, "x"), false, "conteúdo enviado à mão fica fora");
-  assert.equal(repo.getSource(manual.id)!.scope_status, null);
+  assert.equal(repo.getSource(manual.id)!.scope_status, "needs_scope", "conteúdo enviado à mão nasce sem escopo");
+  assert.equal(repo.decideScope(manual.id, { projeto: "demo" }, "x"), true);
+  assert.equal(repo.decideScope(manual.id, { projeto: "outro" }, "x"), false, "decidido uma vez, não muda mais por aqui");
+  assert.deepEqual(repo.scopeOf(repo.getSource(manual.id)!), { projeto: "demo" });
 });
 
 test("regras novas resolvem os pendentes e não mexem em quem já tem escopo", async () => {
@@ -221,7 +234,7 @@ test("validarEntrada: valida escopo padrão e regras por label", () => {
   );
 });
 
-test("migração: coleta anterior às regras fica pendente e upload manual continua no CSV", async () => {
+test("migração: coleta e upload manual anteriores às regras ficam pendentes e fora do CSV", async () => {
   const { projectId, connectionId } = novaFonte();
   await coletar(connectionId, { fetch: githubFalso([issue(1)]).fetch, env });
   const item = fontePorTitulo(projectId, 1);
@@ -248,9 +261,10 @@ test("migração: coleta anterior às regras fica pendente e upload manual conti
     env: { ...process.env, DATA_DIR: pasta, PROJETO: projectId, VERSAO: versionId },
   });
   const r = JSON.parse(output.toString());
-  assert.equal(r.foraSemEscopo, 1);
+  assert.equal(r.foraSemEscopo, 2);
+  assert.equal(r.exportados, 0);
   assert.ok(!r.csv.includes(item.name));
-  assert.ok(r.csv.includes("anexo.txt"));
+  assert.ok(!r.csv.includes("anexo.txt"));
 });
 
 test("o bloqueio de exportação sobrevive à exclusão da fonte", async () => {
@@ -265,7 +279,7 @@ test("o bloqueio de exportação sobrevive à exclusão da fonte", async () => {
   assert.equal(csvDoProjeto(projectId, versionId).exportados, 1);
 });
 
-test("migração: item de fonte excluída antes da atualização fica pendente; upload manual e site não mudam", async () => {
+test("migração: item de fonte excluída antes da atualização fica pendente como coletado; upload manual e site, como enviados à mão", async () => {
   const { projectId, connectionId } = novaFonte();
   await coletar(connectionId, { fetch: githubFalso([issue(1)]).fetch, env });
   const item = fontePorTitulo(projectId, 1);
@@ -292,7 +306,9 @@ test("migração: item de fonte excluída antes da atualização fica pendente; 
     const estados = Object.fromEntries(
       db().prepare("SELECT id, scope_status FROM sources WHERE project_id = ?").all(process.env.PROJETO).map((s) => [s.id, s.scope_status]),
     );
-    const pendentes = listarPendentesDeEscopo(process.env.PROJETO).map((p) => ({ id: p.source_id, conexao: p.conexao_nome }));
+    const pendentes = Object.fromEntries(
+      listarPendentesDeEscopo(process.env.PROJETO).map((p) => [p.source_id, { conexao: p.conexao_nome, aMao: p.enviado_a_mao, motivo: p.motivo }]),
+    );
     console.log(JSON.stringify({ estados, pendentes, csv: csvDoProjeto(process.env.PROJETO, process.env.VERSAO) }));
     db().close();
   `;
@@ -300,10 +316,12 @@ test("migração: item de fonte excluída antes da atualização fica pendente; 
     env: { ...process.env, DATA_DIR: pasta, PROJETO: projectId, VERSAO: versionId },
   });
   const r = JSON.parse(output.toString());
-  assert.equal(r.estados[item.id], "needs_scope");
-  assert.equal(r.estados[manual.id], null);
-  assert.equal(r.estados[site.id], null);
-  assert.deepEqual(r.pendentes, [{ id: item.id, conexao: null }]);
-  assert.equal(r.csv.foraSemEscopo, 1);
-  assert.ok(!r.csv.csv.includes(item.name));
+  for (const s of [item, manual, site]) assert.equal(r.estados[s.id], "needs_scope", s.name);
+  assert.deepEqual(r.pendentes[item.id], { conexao: null, aMao: false, motivo: "coletado antes da configuração de escopo" });
+  for (const s of [manual, site]) {
+    assert.equal(r.pendentes[s.id].aMao, true, s.name);
+    assert.match(r.pendentes[s.id].motivo, /enviado à mão/);
+  }
+  assert.equal(r.csv.foraSemEscopo, 3);
+  assert.equal(r.csv.exportados, 0);
 });
