@@ -264,3 +264,46 @@ test("o bloqueio de exportação sobrevive à exclusão da fonte", async () => {
   assert.ok(repo.decideScope(item.source_id, { projeto: "demo" }, "manual"));
   assert.equal(csvDoProjeto(projectId, versionId).exportados, 1);
 });
+
+test("migração: item de fonte excluída antes da atualização fica pendente; upload manual e site não mudam", async () => {
+  const { projectId, connectionId } = novaFonte();
+  await coletar(connectionId, { fetch: githubFalso([issue(1)]).fetch, env });
+  const item = fontePorTitulo(projectId, 1);
+  const manual = repo.insertSource({ projectId, kind: "document", name: "anexo.txt", origin: "anexo.txt" });
+  const site = repo.insertSource({ projectId, kind: "web", name: "https://exemplo.test/pagina", origin: "https://exemplo.test/pagina" });
+  const versionId = extracaoConcluida(projectId);
+  // A fonte some antes da atualização: connection_items vai junto e só sobra o conteúdo.
+  conns.deleteConnection(connectionId);
+  const { DB_PATH } = await import("../config");
+  const { default: Database } = await import("better-sqlite3");
+  const pasta = fs.mkdtempSync(path.join(os.tmpdir(), "ea-orfao-"));
+  const destino = path.join(pasta, path.basename(DB_PATH));
+  await db().backup(destino);
+  const antiga = new Database(destino);
+  assert.equal((antiga.prepare("SELECT COUNT(*) AS n FROM connection_items WHERE source_id = ?").get(item.id) as { n: number }).n, 0);
+  antiga.exec("ALTER TABLE sources DROP COLUMN scope; ALTER TABLE sources DROP COLUMN scope_status; ALTER TABLE sources DROP COLUMN scope_note");
+  antiga.exec("ALTER TABLE connections DROP COLUMN scope_default; ALTER TABLE connections DROP COLUMN scope_rules");
+  antiga.close();
+  const { execFileSync } = await import("node:child_process");
+  const programa = `
+    import { db } from "./src/lib/db.ts";
+    import { csvDoProjeto } from "./src/lib/export.ts";
+    import { listarPendentesDeEscopo } from "./src/lib/connections/repo.ts";
+    const estados = Object.fromEntries(
+      db().prepare("SELECT id, scope_status FROM sources WHERE project_id = ?").all(process.env.PROJETO).map((s) => [s.id, s.scope_status]),
+    );
+    const pendentes = listarPendentesDeEscopo(process.env.PROJETO).map((p) => ({ id: p.source_id, conexao: p.conexao_nome }));
+    console.log(JSON.stringify({ estados, pendentes, csv: csvDoProjeto(process.env.PROJETO, process.env.VERSAO) }));
+    db().close();
+  `;
+  const output = execFileSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", programa], {
+    env: { ...process.env, DATA_DIR: pasta, PROJETO: projectId, VERSAO: versionId },
+  });
+  const r = JSON.parse(output.toString());
+  assert.equal(r.estados[item.id], "needs_scope");
+  assert.equal(r.estados[manual.id], null);
+  assert.equal(r.estados[site.id], null);
+  assert.deepEqual(r.pendentes, [{ id: item.id, conexao: null }]);
+  assert.equal(r.csv.foraSemEscopo, 1);
+  assert.ok(!r.csv.csv.includes(item.name));
+});

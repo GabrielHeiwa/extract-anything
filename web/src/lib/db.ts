@@ -202,9 +202,14 @@ export function db(): Database.Database {
   // A aplicação e o worker podem abrir um banco antigo ao mesmo tempo.
   conn.transaction(() => {
     migrate(conn);
-    // Conteúdos coletados antes das regras não podem sair como uploads manuais.
+    // Conteúdos coletados antes das regras não podem sair como uploads manuais. Se a fonte já tinha sido
+    // excluída, connection_items sumiu junto; o item coletado se reconhece pela URL em origin fora de kind
+    // web (upload manual grava o nome do arquivo, que não tem "/", e site usa kind web).
     conn.exec(`UPDATE sources SET scope_status = 'needs_scope', scope_note = 'coletado antes da configuração de escopo'
-      WHERE scope_status IS NULL AND id IN (SELECT source_id FROM connection_items WHERE source_id IS NOT NULL)`);
+      WHERE scope_status IS NULL AND (
+        id IN (SELECT source_id FROM connection_items WHERE source_id IS NOT NULL)
+        OR (kind <> 'web' AND (origin LIKE 'http://%' OR origin LIKE 'https://%'))
+      )`);
   }).immediate();
   globalForDb.__eaDb = conn;
   return conn;

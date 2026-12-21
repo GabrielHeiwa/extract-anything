@@ -96,6 +96,14 @@ test("lerEscopo: aponta formato errado, chave repetida, chave e valor inválidos
   assert.match(lerEscopo("projeto=").problemas[0], /valor de "projeto"/);
 });
 
+test("lerEscopo: chave com nome de propriedade do objeto é recusada pelo formato, não como repetida", () => {
+  for (const chave of ["constructor", "toString", "hasOwnProperty"]) {
+    const { problemas } = lerEscopo(`${chave}=a`);
+    assert.equal(problemas.length, 1, chave);
+    assert.match(problemas[0], new RegExp(`chave "${chave}" deve começar`));
+  }
+});
+
 test("validarEscopo: exige objeto de textos e no máximo 10 pares", () => {
   assert.deepEqual(validarEscopo({ projeto: " demo " }, "escopo_padrao"), { escopo: { projeto: "demo" }, problemas: [] });
   assert.match(validarEscopo("projeto=demo", "escopo_padrao").problemas[0], /objeto/);

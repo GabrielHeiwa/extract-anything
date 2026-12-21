@@ -81,7 +81,7 @@ export function lerEscopo(texto: string, campo = "escopo"): { escopo: Escopo; pr
     }
     const chave = parte.slice(0, i).trim();
     const valor = parte.slice(i + 1).trim();
-    if (chave in escopo) {
+    if (Object.hasOwn(escopo, chave)) {
       problemas.push(`${campo}: a chave "${chave}" aparece mais de uma vez`);
       continue;
     }
