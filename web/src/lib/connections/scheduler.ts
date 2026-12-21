@@ -10,11 +10,17 @@ export const CICLO_MS = 5_000;
  * Roda as coletas vencidas, uma fonte por vez. Uma fonte que outro ciclo (ou outro worker) já
  * reservou é pulada; a reserva é atômica no banco (claimConnection).
  */
-export async function cicloDaAgenda(deps: DepsDaColeta = {}, at = now()) {
+export async function cicloDaAgenda(
+  deps: DepsDaColeta = {},
+  at = now(),
+  relatar?: (id: string, r: NonNullable<Awaited<ReturnType<typeof coletar>>>) => void,
+) {
   const feitas: string[] = [];
   for (const c of dueConnections(at)) {
     const r = await coletar(c.id, deps);
-    if (r) feitas.push(c.id);
+    if (!r) continue;
+    feitas.push(c.id);
+    relatar?.(c.id, r);
   }
   return feitas;
 }

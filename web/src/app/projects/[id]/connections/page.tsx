@@ -5,12 +5,13 @@ import { ConnectionForm, agendaLabel, type ConnectionDraft, type IssueState } fr
 import { api, useJson } from "@/components/hooks";
 import { Badge, Card, ErrorBox, formatDate, type Tone } from "@/components/ui";
 
-type ConnectionState = "ativa" | "pausada" | "coletando" | "erro";
+type ConnectionState = "ativa" | "na_fila" | "pausada" | "coletando" | "erro";
 
 interface Collection {
+  id: string;
   inicio: string;
   fim: string | null;
-  ok: boolean;
+  ok: boolean | null;
   novos: number;
   atualizados: number;
   iguais: number;
@@ -31,6 +32,7 @@ interface ConnectionRow {
 
 const ESTADO: Record<ConnectionState, [Tone, string]> = {
   ativa: ["green", "ativa"],
+  na_fila: ["blue", "na fila"],
   pausada: ["gray", "pausada"],
   coletando: ["blue", "coletando"],
   erro: ["red", "erro"],
@@ -140,7 +142,7 @@ function Historico({ connectionId, compacto = false }: { connectionId: string; c
     return (
       <ul className="grid text-sm" aria-label="Histórico de coletas">
         {data.map((r) => (
-          <li key={r.inicio} className="grid gap-1 border-t py-2" style={{ borderColor: "var(--border)" }}>
+          <li key={r.id} className="grid gap-1 border-t py-2" style={{ borderColor: "var(--border)" }}>
             <div className="flex items-center justify-between gap-2">
               <span>
                 {formatDate(r.inicio)}
@@ -170,7 +172,7 @@ function Historico({ connectionId, compacto = false }: { connectionId: string; c
         </thead>
         <tbody>
           {data.map((r) => (
-            <tr key={r.inicio}>
+            <tr key={r.id}>
               <td className="whitespace-nowrap">
                 {formatDate(r.inicio)}
                 {duracao(r) && <span className="muted text-xs"> · {duracao(r)}</span>}

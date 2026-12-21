@@ -56,7 +56,11 @@ async function loop(type: JobType, name: string) {
 async function agenda() {
   while (!stopping) {
     try {
-      for (const id of await cicloDaAgenda()) console.log(`[agenda] coleta da fonte ${id.slice(0, 8)} concluída`);
+      await cicloDaAgenda(undefined, undefined, (id, r) => {
+        const fonte = `[agenda] fonte ${id.slice(0, 8)}`;
+        if (r.erro) console.error(`${fonte}: coleta falhou: ${r.erro}`);
+        else console.log(`${fonte}: ${r.novos} novo(s), ${r.atualizados} atualizado(s), ${r.iguais} igual(is)`);
+      });
     } catch (err) {
       console.error(`[agenda] falhou: ${(err as Error).message}`);
     }
