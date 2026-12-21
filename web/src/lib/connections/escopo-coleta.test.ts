@@ -230,12 +230,12 @@ test("migração: coleta anterior às regras fica pendente e upload manual conti
   // Reabre uma cópia do banco sem as colunas de escopo, como na primeira atualização.
   const { DB_PATH } = await import("../config");
   const { default: Database } = await import("better-sqlite3");
-  const antiga = new Database(db().serialize());
-  antiga.exec("ALTER TABLE sources DROP COLUMN scope; ALTER TABLE sources DROP COLUMN scope_status; ALTER TABLE sources DROP COLUMN scope_note");
-  antiga.exec("ALTER TABLE connections DROP COLUMN scope_default; ALTER TABLE connections DROP COLUMN scope_rules");
   const pasta = fs.mkdtempSync(path.join(os.tmpdir(), "ea-anterior-"));
   const destino = path.join(pasta, path.basename(DB_PATH));
-  await antiga.backup(destino);
+  await db().backup(destino);
+  const antiga = new Database(destino);
+  antiga.exec("ALTER TABLE sources DROP COLUMN scope; ALTER TABLE sources DROP COLUMN scope_status; ALTER TABLE sources DROP COLUMN scope_note");
+  antiga.exec("ALTER TABLE connections DROP COLUMN scope_default; ALTER TABLE connections DROP COLUMN scope_rules");
   antiga.close();
   const { execFileSync } = await import("node:child_process");
   const programa = `
