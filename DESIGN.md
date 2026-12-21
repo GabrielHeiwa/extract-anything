@@ -254,7 +254,14 @@ Firmes no contorno, discretos no preenchimento.
 - **Abas do projeto:** texto 14px, 8px × 16px, sublinhado de 2px. Ativa: sublinhado índigo e peso 600.
   Inativa: grafite apagado, sem sublinhado.
 - **Cabeçalho global:** logotipo em texto ("extract·anything", com o ponto em índigo) e indicador de saúde à
-  direita.
+  direita. Quando faltar espaço, o indicador passa para a linha de baixo. As abas rolam só na horizontal.
+
+### Escopo em Fontes conectadas
+As regras ficam junto da edição da fonte, com o padrão acima dos pares de rótulo e escopo.
+Em Conteúdos e no Dashboard, mostre o escopo sob o nome em texto secundário de 12px.
+Use o badge âmbar “precisa de escopo” para pendências. Junto de Exportar CSV, indique a exclusão
+e ofereça o link para decidir. Em Fontes conectadas, cada pendência traz o motivo, um campo
+chave=valor e a ação primária Aplicar escopo, em tabela no computador e lista no celular.
 
 ### Tabelas de dados
 Linhas separadas só por linha fina inferior, 8px × 10px por célula, alinhadas ao topo; cabeçalho no estilo

@@ -13,7 +13,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="pt-BR">
       <body className="min-h-screen">
         <header className="border-b" style={{ borderColor: "var(--border)", background: "var(--panel)" }}>
-          <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3">
+          <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-4 py-3">
             <Link href="/" className="text-lg font-bold tracking-tight">
               extract<span style={{ color: "var(--accent)" }}>·</span>anything
             </Link>
