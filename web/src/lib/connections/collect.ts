@@ -14,6 +14,7 @@ import { enqueue } from "../queue";
 import { insertSource } from "../repo";
 import { sha256 } from "../stable";
 import { coletorDe, COLETORES, type Coletores } from "./collectors";
+import { resolverEscopo, type Escopo, type RegraDeEscopo } from "./escopo";
 import {
   claimConnection,
   finishRun,
@@ -62,6 +63,14 @@ export async function gravarItem(conn: ConnectionRow, runId: string, item: ItemC
   await fs.mkdir(dir, { recursive: true });
   const filePath = path.join(dir, fileName);
   await fs.writeFile(filePath, buf);
+  // Escopo decidido aqui, por código, com as regras da fonte (lidas agora: valem as mais recentes) e as labels
+  // do item. Vai no mesmo INSERT do conteúdo, antes de qualquer job: o modelo nunca decide nem muda o escopo.
+  const regrasDaFonte = getConnectionRow(conn.id) ?? conn;
+  const escopo = resolverEscopo(
+    parseJson<Escopo>(regrasDaFonte.scope_default, {}),
+    parseJson<RegraDeEscopo[]>(regrasDaFonte.scope_rules, []),
+    item.tags,
+  );
   const source = insertSource({
     id: sourceId,
     projectId: conn.project_id,
@@ -72,6 +81,10 @@ export async function gravarItem(conn: ConnectionRow, runId: string, item: ItemC
     mime,
     size: buf.length,
     sha256: hash,
+    scope:
+      escopo.estado === "resolvido"
+        ? { status: "resolved", escopo: escopo.escopo, note: escopo.origem }
+        : { status: "needs_scope", escopo: null, note: escopo.motivo },
   });
   insertItemVersion(
     {

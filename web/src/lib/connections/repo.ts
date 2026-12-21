@@ -1,6 +1,8 @@
 /** Acesso a dados das fontes conectadas (tabelas connections, connection_runs e connection_items em db.ts). */
 import { db, newId, now, parseJson } from "../db";
+import type { Source } from "../types";
 import { coletorDe, COLETORES, type Coletores } from "./collectors";
+import { resolverEscopo, validarEscopo, validarRegras, type Escopo, type RegraDeEscopo } from "./escopo";
 import {
   ConfigInvalida,
   TIPOS_DE_CONEXAO,
@@ -11,6 +13,7 @@ import {
   type ConnectionRunRow,
   type EstadoDaConexao,
   type ItemDaConexao,
+  type ItemSemEscopo,
   type TipoDeConexao,
 } from "./types";
 
@@ -30,6 +33,8 @@ export interface EntradaDaConexao {
   config?: unknown;
   agenda_min?: number;
   pausada?: boolean;
+  escopo_padrao?: Escopo;
+  regras_escopo?: RegraDeEscopo[];
 }
 
 /** Valida o corpo do POST (completo) ou do PATCH (parcial). Lança ConfigInvalida com todos os problemas. */
@@ -58,6 +63,17 @@ export function validarEntrada(raw: unknown, parcial: boolean, tipoAtual?: TipoD
     if (typeof body.pausada !== "boolean") problems.push("pausada: true ou false");
     else out.pausada = body.pausada;
   }
+  // Escopo: opcional também na criação (sem padrão e sem regra, todo item fica em "precisa de escopo").
+  if (body.escopo_padrao !== undefined) {
+    const { escopo, problemas } = validarEscopo(body.escopo_padrao, "escopo_padrao");
+    problems.push(...problemas);
+    if (!problemas.length) out.escopo_padrao = escopo;
+  }
+  if (body.regras_escopo !== undefined) {
+    const { regras, problemas } = validarRegras(body.regras_escopo);
+    problems.push(...problemas);
+    if (!problemas.length) out.regras_escopo = regras;
+  }
   const tipo = out.tipo ?? tipoAtual;
   if ((!parcial || body.config !== undefined) && tipo) {
     try {
@@ -77,16 +93,34 @@ export function getConnectionRow(id: string) {
   return db().prepare("SELECT * FROM connections WHERE id = ?").get(id) as ConnectionRow | undefined;
 }
 
-export function createConnection(projectId: string, e: Required<Pick<EntradaDaConexao, "tipo" | "nome" | "config" | "agenda_min">> & { pausada?: boolean }) {
+export function createConnection(
+  projectId: string,
+  e: Required<Pick<EntradaDaConexao, "tipo" | "nome" | "config" | "agenda_min">> &
+    Pick<EntradaDaConexao, "pausada" | "escopo_padrao" | "regras_escopo">,
+) {
   const id = newId();
   const ts = now();
   db()
     .prepare(
-      `INSERT INTO connections (id, project_id, type, name, config, interval_min, paused, next_run_at, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO connections (id, project_id, type, name, config, interval_min, paused, next_run_at, scope_default, scope_rules,
+         created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     // Fonte nova coleta logo na primeira volta da agenda.
-    .run(id, projectId, e.tipo, e.nome, JSON.stringify(e.config), e.agenda_min, e.pausada ? 1 : 0, ts, ts, ts);
+    .run(
+      id,
+      projectId,
+      e.tipo,
+      e.nome,
+      JSON.stringify(e.config),
+      e.agenda_min,
+      e.pausada ? 1 : 0,
+      ts,
+      JSON.stringify(e.escopo_padrao ?? {}),
+      JSON.stringify(e.regras_escopo ?? []),
+      ts,
+      ts,
+    );
   return getConnectionRow(id)!;
 }
 
@@ -94,18 +128,96 @@ export function updateConnection(id: string, e: EntradaDaConexao) {
   const c = getConnectionRow(id);
   if (!c) return undefined;
   const config = e.config === undefined ? c.config : JSON.stringify(e.config);
-  // Filtro novo: começa do zero (a idempotência evita duplicatas do que já veio).
+  // Filtro novo: começa do zero (a idempotência evita duplicatas do que já veio). O escopo mora fora do
+  // config: mudar o escopo não recoleta nada.
   const cursor = config === c.config ? c.cursor : null;
   const paused = e.pausada === undefined ? c.paused : e.pausada ? 1 : 0;
   // Retomar uma fonte pausada coleta na próxima volta da agenda.
   const nextRunAt = c.paused && !paused ? now() : c.next_run_at;
-  db()
-    .prepare(
-      `UPDATE connections SET name = ?, config = ?, interval_min = ?, paused = ?, cursor = ?, next_run_at = ?, updated_at = ?
-       WHERE id = ?`,
-    )
-    .run(e.nome ?? c.name, config, e.agenda_min ?? c.interval_min, paused, cursor, nextRunAt, now(), id);
+  const scopeDefault = e.escopo_padrao === undefined ? c.scope_default : JSON.stringify(e.escopo_padrao);
+  const scopeRules = e.regras_escopo === undefined ? c.scope_rules : JSON.stringify(e.regras_escopo);
+  const tx = db().transaction(() => {
+    db()
+      .prepare(
+        `UPDATE connections SET name = ?, config = ?, interval_min = ?, paused = ?, cursor = ?, next_run_at = ?,
+           scope_default = ?, scope_rules = ?, updated_at = ?
+         WHERE id = ?`,
+      )
+      .run(e.nome ?? c.name, config, e.agenda_min ?? c.interval_min, paused, cursor, nextRunAt, scopeDefault, scopeRules, now(), id);
+    if (scopeDefault !== c.scope_default || scopeRules !== c.scope_rules) reavaliarPendentes(id);
+  });
+  tx();
   return getConnectionRow(id)!;
+}
+
+/**
+ * Regras novas valem para os itens que esperam escopo. Quem já tem escopo não muda: o escopo foi gravado
+ * antes da extração e a exportação já pode ter saído com ele.
+ */
+export function reavaliarPendentes(connectionId: string) {
+  const c = getConnectionRow(connectionId);
+  if (!c) return 0;
+  const padrao = parseJson<Escopo>(c.scope_default, {});
+  const regras = parseJson<RegraDeEscopo[]>(c.scope_rules, []);
+  const pendentes = db()
+    .prepare(
+      `SELECT ci.source_id, ci.tags FROM connection_items ci JOIN sources s ON s.id = ci.source_id
+       WHERE ci.connection_id = ? AND ci.superseded_at IS NULL AND s.scope_status = 'needs_scope'`,
+    )
+    .all(connectionId) as { source_id: string; tags: string }[];
+  const marcar = db().prepare(
+    "UPDATE sources SET scope = ?, scope_status = ?, scope_note = ?, updated_at = ? WHERE id = ? AND scope_status = 'needs_scope'",
+  );
+  let resolvidos = 0;
+  for (const p of pendentes) {
+    const r = resolverEscopo(padrao, regras, parseJson<string[]>(p.tags, []));
+    if (r.estado === "resolvido") {
+      marcar.run(JSON.stringify(r.escopo), "resolved", r.origem, now(), p.source_id);
+      resolvidos++;
+    } else {
+      marcar.run(null, "needs_scope", r.motivo, now(), p.source_id);
+    }
+  }
+  return resolvidos;
+}
+
+/** Itens de fontes conectadas do projeto que esperam uma decisão de escopo (os mais recentes primeiro). */
+export function listarPendentesDeEscopo(projectId: string): ItemSemEscopo[] {
+  const rows = db()
+    .prepare(
+      // A partir do conteúdo: se a fonte foi apagada, o item continua aqui (e fora da exportação) até alguém decidir.
+      `SELECT s.id AS source_id, s.name, s.origin, s.scope_note, s.created_at,
+              c.id AS connection_id, c.name AS connection_name, ci.external_id, ci.title, ci.tags
+       FROM sources s
+       LEFT JOIN connection_items ci ON ci.source_id = s.id
+       LEFT JOIN connections c ON c.id = ci.connection_id
+       WHERE s.project_id = ? AND s.scope_status = 'needs_scope'
+         AND NOT EXISTS (SELECT 1 FROM superseded_sources ss WHERE ss.source_id = s.id)
+       ORDER BY s.created_at DESC, s.rowid DESC`,
+    )
+    .all(projectId) as {
+    source_id: string;
+    name: string;
+    origin: string;
+    scope_note: string | null;
+    created_at: string;
+    connection_id: string | null;
+    connection_name: string | null;
+    external_id: string | null;
+    title: string | null;
+    tags: string | null;
+  }[];
+  return rows.map((r) => ({
+    source_id: r.source_id,
+    conexao_id: r.connection_id,
+    conexao_nome: r.connection_name,
+    id_externo: r.external_id,
+    titulo: r.title ?? r.name,
+    url: r.origin,
+    tags: parseJson<string[]>(r.tags ?? "[]", []),
+    motivo: r.scope_note ?? "sem escopo",
+    coletado_em: r.created_at,
+  }));
 }
 
 export function deleteConnection(id: string) {
@@ -236,8 +348,11 @@ export function insertItemVersion(i: Omit<ConnectionItemRow, "id" | "superseded_
 
 export function listItems(connectionId: string, limit = 50): ItemDaConexao[] {
   const rows = db()
-    .prepare("SELECT * FROM connection_items WHERE connection_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?")
-    .all(connectionId, limit) as ConnectionItemRow[];
+    .prepare(
+      `SELECT ci.*, s.scope, s.scope_status, s.scope_note FROM connection_items ci LEFT JOIN sources s ON s.id = ci.source_id
+       WHERE ci.connection_id = ? ORDER BY ci.created_at DESC, ci.rowid DESC LIMIT ?`,
+    )
+    .all(connectionId, limit) as (ConnectionItemRow & Pick<Source, "scope" | "scope_status" | "scope_note">)[];
   return rows.map((r) => ({
     id_externo: r.external_id,
     titulo: r.title,
@@ -247,6 +362,9 @@ export function listItems(connectionId: string, limit = 50): ItemDaConexao[] {
     resultado: r.version > 1 ? "atualizado" : "novo",
     coleta_id: r.run_id,
     source_id: r.source_id,
+    escopo: r.scope ? parseJson<Escopo>(r.scope, {}) : null,
+    escopo_estado: r.scope_status === "resolved" ? "resolvido" : r.scope_status === "needs_scope" ? "precisa" : null,
+    escopo_nota: r.scope_note ?? null,
     atualizado_em: r.external_updated_at,
     coletado_em: r.created_at,
   }));
@@ -280,6 +398,12 @@ export function toConexao(c: ConnectionRow, at = now()): Conexao {
   const { n } = db()
     .prepare("SELECT COUNT(DISTINCT external_id) AS n FROM connection_items WHERE connection_id = ?")
     .get(c.id) as { n: number };
+  const { pendentes } = db()
+    .prepare(
+      `SELECT COUNT(*) AS pendentes FROM connection_items ci JOIN sources s ON s.id = ci.source_id
+       WHERE ci.connection_id = ? AND ci.superseded_at IS NULL AND s.scope_status = 'needs_scope'`,
+    )
+    .get(c.id) as { pendentes: number };
   return {
     id: c.id,
     projeto_id: c.project_id,
@@ -292,6 +416,9 @@ export function toConexao(c: ConnectionRow, at = now()): Conexao {
     proxima_coleta: c.paused ? null : c.next_run_at,
     ultima_coleta: ultima ? toColeta(ultima) : null,
     itens_total: n,
+    escopo_padrao: parseJson<Escopo>(c.scope_default, {}),
+    regras_escopo: parseJson<RegraDeEscopo[]>(c.scope_rules, []),
+    sem_escopo: pendentes,
     criada_em: c.created_at,
     atualizada_em: c.updated_at,
   };
