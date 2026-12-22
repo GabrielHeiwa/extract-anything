@@ -37,12 +37,16 @@ export const MAX_MB_POR_ARQUIVO = 25;
 /** Imagens: a ingestão lê (como documento escaneado), mas a pasta não. */
 const IMAGENS = ["png", "jpg", "jpeg", "tif", "tiff", "bmp", "webp"];
 /**
- * Tipos que a pasta lê: só textos e documentos (sem vídeo, sem áudio e sem imagem). É o padrão e também o
- * limite de COLETOR_PASTA_TIPOS, que só pode escolher entre eles.
+ * Tipos que a pasta pode ler: só textos e documentos (sem vídeo, sem áudio e sem imagem). É o limite de
+ * COLETOR_PASTA_TIPOS, que só pode escolher entre eles.
  */
 export const TIPOS_DA_PASTA = ACCEPT.split(",")
   .map((e) => e.slice(1))
   .filter((e) => kindFromFilename(`a.${e}`) === "document" && !IMAGENS.includes(e));
+/** Arquivos de configuração (que podem guardar credenciais): só entram se COLETOR_PASTA_TIPOS pedir. */
+export const SO_SE_PEDIR = ["json", "xml", "yaml", "yml"];
+/** Padrão sem COLETOR_PASTA_TIPOS: os tipos da pasta menos os de configuração. */
+export const TIPOS_PADRAO_DA_PASTA = TIPOS_DA_PASTA.filter((e) => !SO_SE_PEDIR.includes(e));
 
 /** Tipo que a ingestão conhece mas a pasta nunca lê: vira aviso, para ninguém achar que entrou. */
 function foraDaPasta(ext: string) {
@@ -78,7 +82,7 @@ export function validarConfigPasta(raw: unknown): ConfigPasta {
 /** Limites e tipos do web/.env, conferidos a cada coleta. */
 export function limitesDaPasta(env: ContextoDoColetor["env"]) {
   const brutos = env.COLETOR_PASTA_TIPOS?.trim();
-  const tipos = brutos ? brutos.split(/[\s,]+/).filter(Boolean).map((t) => t.replace(/^\./, "").toLowerCase()) : TIPOS_DA_PASTA;
+  const tipos = brutos ? brutos.split(/[\s,]+/).filter(Boolean).map((t) => t.replace(/^\./, "").toLowerCase()) : TIPOS_PADRAO_DA_PASTA;
   const fora = tipos.filter((t) => !TIPOS_DA_PASTA.includes(t));
   if (fora.length) {
     throw new Error(
