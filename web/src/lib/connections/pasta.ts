@@ -16,7 +16,7 @@
 import { constants as fsc, type Stats } from "node:fs";
 import fs, { type FileHandle } from "node:fs/promises";
 import path from "node:path";
-import { ACCEPT } from "../kinds";
+import { ACCEPT, kindFromFilename } from "../kinds";
 import { inteiroDoAmbiente } from "./ambiente";
 import { caminhoDaPastaValido, partesDoCaminho } from "./caminho-da-pasta";
 import { ConfigInvalida, ItemIgnorado, type Coletor, type ContextoDoColetor, type ItemColetado, type ListaDoColetor } from "./types";
@@ -33,9 +33,24 @@ export interface ConfigPasta {
  * pela metade sem avisar; arquivo acima do teto de tamanho é pulado com aviso.
  */
 export const MAX_ARQUIVOS_NA_PASTA = 1000;
-export const MAX_MB_POR_ARQUIVO = 50;
-/** Tipos lidos por padrão: todos os que a ingestão já lê. */
-export const TIPOS_DA_PASTA = ACCEPT.split(",").map((e) => e.slice(1));
+export const MAX_MB_POR_ARQUIVO = 25;
+/** Imagens: a ingestão lê (como documento escaneado), mas a pasta não. */
+const IMAGENS = ["png", "jpg", "jpeg", "tif", "tiff", "bmp", "webp"];
+/**
+ * Tipos que a pasta lê: só textos e documentos (sem vídeo, sem áudio e sem imagem). É o padrão e também o
+ * limite de COLETOR_PASTA_TIPOS, que só pode escolher entre eles.
+ */
+export const TIPOS_DA_PASTA = ACCEPT.split(",")
+  .map((e) => e.slice(1))
+  .filter((e) => kindFromFilename(`a.${e}`) === "document" && !IMAGENS.includes(e));
+
+/** Tipo que a ingestão conhece mas a pasta nunca lê: vira aviso, para ninguém achar que entrou. */
+function foraDaPasta(ext: string) {
+  if (IMAGENS.includes(ext)) return "imagem";
+  const tipo = kindFromFilename(`a.${ext}`);
+  return tipo === "video" ? "vídeo" : tipo === "audio" ? "áudio" : null;
+}
+const MAX_NOMES_NO_AVISO = 5;
 
 export const FALTA_RAIZ =
   "Falta COLETOR_PASTA_RAIZ no web/.env. O coletor pasta só lê dentro da pasta que quem administra o servidor liberar ali.";
@@ -66,7 +81,9 @@ export function limitesDaPasta(env: ContextoDoColetor["env"]) {
   const tipos = brutos ? brutos.split(/[\s,]+/).filter(Boolean).map((t) => t.replace(/^\./, "").toLowerCase()) : TIPOS_DA_PASTA;
   const fora = tipos.filter((t) => !TIPOS_DA_PASTA.includes(t));
   if (fora.length) {
-    throw new Error(`COLETOR_PASTA_TIPOS inválido no web/.env: ${fora.join(", ")} não é lido pela ingestão.`);
+    throw new Error(
+      `COLETOR_PASTA_TIPOS inválido no web/.env: ${fora.join(", ")} não é lido pela pasta (só textos e documentos).`,
+    );
   }
   return {
     tipos: new Set(tipos),
@@ -170,10 +187,12 @@ const porNome = (a: { name: string }, b: { name: string }) => (a.name < b.name ?
 
 /**
  * Arquivos da pasta em ordem de caminho (estável). Pula ocultos, links e os tipos fora da lista. Subpasta
- * ilegível e arquivo grande demais viram aviso, e a listagem segue.
+ * ilegível, arquivo grande demais e vídeo, áudio ou imagem viram aviso, e a listagem segue.
  */
 async function listar(pasta: string, subpastas: boolean, limites: ReturnType<typeof limitesDaPasta>, avisos: string[]) {
   const out: Arquivo[] = [];
+  // Vídeo, áudio e imagem: um aviso por tipo, com alguns nomes, em vez de um aviso por arquivo.
+  const pulados = new Map<string, string[]>();
   const visitar = async (dir: string, rel: string) => {
     let entradas;
     try {
@@ -193,7 +212,12 @@ async function listar(pasta: string, subpastas: boolean, limites: ReturnType<typ
       }
       // Sem extensão fica de fora (um arquivo chamado só "md" não é markdown, e a coleta grava pela extensão).
       const ext = path.extname(e.name).slice(1).toLowerCase();
-      if (!e.isFile() || !ext || !limites.tipos.has(ext)) continue;
+      if (!e.isFile() || !ext) continue;
+      if (!limites.tipos.has(ext)) {
+        const tipo = foraDaPasta(ext);
+        if (tipo) pulados.set(tipo, [...(pulados.get(tipo) ?? []), relDoItem]);
+        continue;
+      }
       if (out.length >= limites.maxArquivos) {
         throw new Error(`A pasta tem mais de ${limites.maxArquivos} arquivos lidos pela ingestão: divida em fontes menores (subpastas).`);
       }
@@ -212,6 +236,15 @@ async function listar(pasta: string, subpastas: boolean, limites: ReturnType<typ
     }
   };
   await visitar(pasta, "");
+  for (const [tipo, nomes] of pulados) {
+    const lista = nomes.slice(0, MAX_NOMES_NO_AVISO).join(", ") + (nomes.length > MAX_NOMES_NO_AVISO ? ` e mais ${nomes.length - MAX_NOMES_NO_AVISO}` : "");
+    const lido = tipo === "imagem" ? "lida" : "lido";
+    avisos.push(
+      nomes.length === 1
+        ? `Arquivo ${lista} pulado: ${tipo} não é ${lido} pela pasta (só textos e documentos).`
+        : `${nomes.length} arquivos pulados: ${tipo} não é ${lido} pela pasta (só textos e documentos): ${lista}.`,
+    );
+  }
   return out;
 }
 

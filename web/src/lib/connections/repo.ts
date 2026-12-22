@@ -37,6 +37,20 @@ export interface EntradaDaConexao {
   regras_escopo?: RegraDeEscopo[];
 }
 
+/**
+ * Pull request traz código, revisões e conversa: o conteúdo nunca sai com sigilo=publico. Recusa já na fonte
+ * (escopo padrão e regras); o envio confere de novo, porque uma pessoa pode decidir o escopo item a item.
+ */
+function semSigiloPublico(e: EntradaDaConexao): string[] {
+  const publico = (escopo?: Escopo) => escopo?.sigilo?.toLowerCase() === "publico";
+  const problemas: string[] = [];
+  if (publico(e.escopo_padrao)) problemas.push("escopo_padrao: conteúdo de pull request não pode ter sigilo=publico");
+  e.regras_escopo?.forEach((r, i) => {
+    if (publico(r.escopo)) problemas.push(`regras_escopo[${i + 1}] (${r.label}): conteúdo de pull request não pode ter sigilo=publico`);
+  });
+  return problemas;
+}
+
 /** Valida o corpo do POST (completo) ou do PATCH (parcial). Lança ConfigInvalida com todos os problemas. */
 export function validarEntrada(raw: unknown, parcial: boolean, tipoAtual?: TipoDeConexao, coletores: Coletores = COLETORES) {
   const body = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
@@ -75,6 +89,7 @@ export function validarEntrada(raw: unknown, parcial: boolean, tipoAtual?: TipoD
     if (!problemas.length) out.regras_escopo = regras;
   }
   const tipo = out.tipo ?? tipoAtual;
+  if (tipo === "github-prs") problems.push(...semSigiloPublico(out));
   if ((!parcial || body.config !== undefined) && tipo) {
     try {
       out.config = coletorDe(tipo, coletores).validarConfig(body.config);

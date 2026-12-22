@@ -173,9 +173,9 @@ test("teto de tamanho: arquivo acima dele é pulado com aviso, e os outros entra
   assert.deepEqual(r.itens.map((i) => i.id_externo), ["pequeno.md"]);
   assert.deepEqual(r.avisos, ["Arquivo grande.txt pulado: passou do teto de 1 MB."]);
   assert.equal(r.itens[0].arquivo!.maxBytes, 2 ** 20);
-  // Padrão de 50 MB: o de 1,5 MB entra.
+  // Padrão de 25 MB: o de 1,5 MB entra.
   assert.equal((await listar(".", env)).itens.length, 2);
-  assert.equal(MAX_MB_POR_ARQUIVO, 50);
+  assert.equal(MAX_MB_POR_ARQUIVO, 25);
   await assert.rejects(listar(".", { ...env, COLETOR_PASTA_MAX_MB: "muito" }), /COLETOR_PASTA_MAX_MB inválido/);
 });
 
@@ -188,6 +188,37 @@ test("tipos: lista configurável no ambiente, só com tipos que a ingestão lê"
   ]);
   assert.ok(TIPOS_DA_PASTA.includes("pdf") && TIPOS_DA_PASTA.includes("csv"));
   await assert.rejects(listar(".", { ...env, COLETOR_PASTA_TIPOS: "md,exe" }), /COLETOR_PASTA_TIPOS inválido no web\/\.env: exe/);
+});
+
+test("tipos: só textos e documentos; vídeo, áudio e imagem nem pelo ambiente", async () => {
+  for (const ext of ["md", "txt", "pdf", "docx", "pptx", "xlsx", "html", "csv", "json"]) assert.ok(TIPOS_DA_PASTA.includes(ext), ext);
+  for (const ext of ["mp4", "mov", "mkv", "webm", "mp3", "wav", "m4a", "png", "jpg", "tiff"]) assert.ok(!TIPOS_DA_PASTA.includes(ext), ext);
+  const { env } = raizFalsa({ "a.md": "a" });
+  await assert.rejects(
+    listar(".", { ...env, COLETOR_PASTA_TIPOS: "md,mp4,wav,png" }),
+    /COLETOR_PASTA_TIPOS inválido no web\/\.env: mp4, wav, png não é lido pela pasta \(só textos e documentos\)/,
+  );
+});
+
+test("tipos: vídeo é pulado com aviso, e os textos e documentos entram", async () => {
+  const { env } = raizFalsa({ "ata.md": "# Ata", "aulas/gravacao.mp4": "vídeo-falso", "relatorio.pdf": "%PDF-falso" });
+  const r = await listar(".", env);
+  assert.deepEqual(r.itens.map((i) => i.id_externo), ["ata.md", "relatorio.pdf"]);
+  assert.deepEqual(r.avisos, ["Arquivo aulas/gravacao.mp4 pulado: vídeo não é lido pela pasta (só textos e documentos)."]);
+});
+
+test("tipos: áudio e imagem também viram aviso, um por tipo, com até 5 nomes; tipo desconhecido fica de fora calado", async () => {
+  const fotos = Object.fromEntries(Array.from({ length: 7 }, (_, i) => [`fotos/f${i}.jpg`, "imagem-falsa"]));
+  const { env } = raizFalsa({ "a.md": "a", "reuniao.MP3": "áudio-falso", "programa.exe": "x", "video.webm": "v", ...fotos });
+  const r = await listar(".", env);
+  assert.deepEqual(r.itens.map((i) => i.id_externo), ["a.md"]);
+  assert.deepEqual(r.avisos, [
+    "7 arquivos pulados: imagem não é lida pela pasta (só textos e documentos): fotos/f0.jpg, fotos/f1.jpg, fotos/f2.jpg, fotos/f3.jpg, fotos/f4.jpg e mais 2.",
+    "Arquivo reuniao.MP3 pulado: áudio não é lido pela pasta (só textos e documentos).",
+    "Arquivo video.webm pulado: vídeo não é lido pela pasta (só textos e documentos).",
+  ]);
+  // Mídia não conta no teto de arquivos.
+  assert.equal((await listar(".", { ...env, COLETOR_PASTA_MAX_ARQUIVOS: "1" })).itens.length, 1);
 });
 
 test("assinatura: muda quando o arquivo muda, e fica igual quando nada muda", async () => {
