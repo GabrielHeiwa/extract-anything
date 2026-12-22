@@ -11,6 +11,7 @@ import {
   MAX_ARQUIVOS_NA_PASTA,
   MAX_MB_POR_ARQUIVO,
   TIPOS_DA_PASTA,
+  TIPOS_PADRAO_DA_PASTA,
   validarConfigPasta,
 } from "./pasta";
 import { ConfigInvalida, ItemIgnorado } from "./types";
@@ -171,6 +172,35 @@ test("tipos: lista configurável no ambiente, só com tipos que a ingestão lê"
   ]);
   assert.ok(TIPOS_DA_PASTA.includes("pdf") && TIPOS_DA_PASTA.includes("csv"));
   await assert.rejects(listar(".", { ...env, COLETOR_PASTA_TIPOS: "md,exe" }), /COLETOR_PASTA_TIPOS inválido no web\/\.env: exe/);
+});
+
+test("tipos: json, xml, yaml e yml ficam fora do padrão e só entram se o ambiente pedir", async () => {
+  for (const ext of ["json", "xml", "yaml", "yml"]) {
+    assert.ok(!TIPOS_PADRAO_DA_PASTA.includes(ext), ext);
+    assert.ok(TIPOS_DA_PASTA.includes(ext), ext);
+  }
+  assert.deepEqual(TIPOS_PADRAO_DA_PASTA, TIPOS_DA_PASTA.filter((e) => !["json", "xml", "yaml", "yml"].includes(e)));
+  const { env } = raizFalsa({
+    "ata.md": "# Ata",
+    "config/chaves.json": '{"chave": "falsa"}',
+    "config/credenciais.yaml": "senha: falsa",
+    "config/servico.yml": "porta: 1",
+    "config/mapa.xml": "<a/>",
+    "dados.csv": "a,b",
+  });
+  // Sem COLETOR_PASTA_TIPOS: só o texto e a planilha, sem aviso (não foi pedido, não é mídia pulada).
+  const padrao = await listar(".", env);
+  assert.deepEqual(padrao.itens.map((i) => i.id_externo), ["ata.md", "dados.csv"]);
+  assert.deepEqual(padrao.avisos, []);
+  // Quem precisa liga no ambiente.
+  const pedidos = await listar(".", { ...env, COLETOR_PASTA_TIPOS: "md,json,yaml,yml,xml" });
+  assert.deepEqual(pedidos.itens.map((i) => i.id_externo), [
+    "ata.md",
+    "config/chaves.json",
+    "config/credenciais.yaml",
+    "config/mapa.xml",
+    "config/servico.yml",
+  ]);
 });
 
 test("tipos: só textos e documentos; vídeo, áudio e imagem nem pelo ambiente", async () => {
