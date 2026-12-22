@@ -207,6 +207,16 @@ test("avisos: guarda no máximo MAX_AVISOS por coleta e diz quantos ficaram de f
   assert.equal(guardados.at(-1), "… e mais 6 aviso(s)");
 });
 
+test("avisos: o teto é de 20 por coleta, para a tela não virar uma lista sem fim", () => {
+  assert.equal(MAX_AVISOS, 20);
+  const { connectionId } = novaFonte();
+  const run = startRun(connectionId, new Date(Date.now() + 5000).toISOString());
+  finishRun(run, { novos: 0, atualizados: 0, iguais: 0 }, null, Array.from({ length: 500 }, (_, i) => `aviso ${i}`));
+  const guardados = JSON.parse(listRuns(connectionId).find((r) => r.id === run)!.warnings!) as string[];
+  assert.equal(guardados.length, 20);
+  assert.equal(guardados.at(-1), "… e mais 481 aviso(s)");
+});
+
 test("validarEntrada: POST completo e PATCH parcial", () => {
   assert.throws(
     () => validarEntrada({ tipo: "github-issues", nome: "", config: { repo: "x" }, agenda_min: 1 }, false),
