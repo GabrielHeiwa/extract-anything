@@ -23,3 +23,19 @@ export const CAMPOS_GALILEU: CampoDoDestino[] = [
 export const TIPOS: Record<TipoDeDestino, { titulo: string; campos: CampoDoDestino[] }> = {
   galileu: { titulo: "Galileu (banco de cartões)", campos: CAMPOS_GALILEU },
 };
+
+export const TIPOS_DE_DESTINO = Object.keys(TIPOS) as TipoDeDestino[];
+
+/** Quando enviar: ao terminar a extração ou só depois que nada mais precisa de revisão. */
+export const ENVIAR_QUANDO = ["concluido", "revisado"] as const;
+export type EnviarQuando = (typeof ENVIAR_QUANDO)[number];
+
+/** Entrada inválida na API de destinos; vira 400 com a lista de problemas. */
+export class DestinoInvalido extends Error {
+  constructor(
+    public problems: string[],
+    public titulo = "Destino inválido",
+  ) {
+    super(`${titulo}: ${problems.join("; ")}`);
+  }
+}

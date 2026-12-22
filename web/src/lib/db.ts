@@ -165,6 +165,46 @@ CREATE TABLE IF NOT EXISTS superseded_sources (
   source_id TEXT PRIMARY KEY REFERENCES sources(id) ON DELETE CASCADE,
   superseded_at TEXT NOT NULL
 );
+-- Destino das respostas (lib/destinos): para onde elas vão sozinhas, por um mapa de/para. Credenciais nunca
+-- entram aqui: ficam no .env.
+CREATE TABLE IF NOT EXISTS destinations (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  type TEXT NOT NULL,              -- galileu
+  name TEXT NOT NULL,
+  send_when TEXT NOT NULL,         -- concluido (ao terminar a extração) | revisado (depois da revisão)
+  paused INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_destinations_project ON destinations(project_id);
+
+-- Mapa de/para conferido por uma pessoa, um por versão do questionário.
+CREATE TABLE IF NOT EXISTS destination_maps (
+  destination_id TEXT NOT NULL REFERENCES destinations(id) ON DELETE CASCADE,
+  version_id TEXT NOT NULL REFERENCES schema_versions(id) ON DELETE CASCADE,
+  mapping TEXT NOT NULL,           -- JSON { itens: [{ destino, origens }], fixos: { campo: valor } }
+  confirmed_at TEXT NOT NULL,
+  PRIMARY KEY (destination_id, version_id)
+);
+
+-- O que foi (ou não) enviado: uma linha por execução e destino.
+CREATE TABLE IF NOT EXISTS destination_sends (
+  id TEXT PRIMARY KEY,
+  destination_id TEXT NOT NULL REFERENCES destinations(id) ON DELETE CASCADE,
+  run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+  source_id TEXT NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+  status TEXT NOT NULL,            -- na_fila | enviado | erro | sem_escopo | aguardando_mapa | aguardando_revisao | bloqueado
+  records INTEGER NOT NULL DEFAULT 0,
+  result TEXT NOT NULL DEFAULT '[]',  -- JSON: ids criados no destino
+  note TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  sent_at TEXT,
+  UNIQUE (destination_id, run_id)
+);
+CREATE INDEX IF NOT EXISTS idx_destination_sends ON destination_sends(destination_id, updated_at);
+
 -- Bancos que já tinham versões substituídas antes desta tabela existir.
 INSERT OR IGNORE INTO superseded_sources (source_id, superseded_at)
   SELECT ci.source_id, ci.superseded_at FROM connection_items ci
