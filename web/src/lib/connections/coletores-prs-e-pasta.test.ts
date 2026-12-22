@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -335,6 +336,91 @@ test("pasta: arquivo que cresce além do teto durante a coleta é pulado com avi
   assert.deepEqual(contagem(r), { novos: 1, atualizados: 0, iguais: 0, erro: null });
   assert.deepEqual(r!.avisos, ["Arquivo cresce.txt pulado: passou do teto de 1 MB."]);
   assert.deepEqual(repo.listSources(projectId).map((s) => s.name), ["a.md"]);
+  assert.deepEqual(provisorios(), []);
+});
+
+test("pasta: subpasta trocada por atalho para uma pasta oculta da própria raiz não é lida", async () => {
+  const { raiz, env: envPasta } = raizFalsa({ "atas/a.md": "# A", "atas/sub/c.md": "# C", ".oculta/c.md": "SEGREDO OCULTO" });
+  const { projectId, connectionId } = fonteDePasta("atas", { escopo_padrao: { projeto: "demo" } });
+  const coletores = pastaComGancho(() => {
+    fs.rmSync(path.join(raiz, "atas/sub"), { recursive: true });
+    fs.symlinkSync(path.join(raiz, ".oculta"), path.join(raiz, "atas/sub"));
+  });
+  const r = await coletar(connectionId, { env: envPasta, coletores });
+  assert.deepEqual(contagem(r), { novos: 1, atualizados: 0, iguais: 0, erro: null });
+  assert.deepEqual(r!.avisos, ["Arquivo sub/c.md pulado: saiu da pasta liberada (trocado por um atalho)."]);
+  assert.deepEqual(repo.listSources(projectId).map((s) => s.name), ["a.md"]);
+  for (const s of repo.listSources(projectId)) assert.ok(!fs.readFileSync(s.file_path!, "utf8").includes("SEGREDO"));
+});
+
+test("pasta: arquivo trocado por algo que não abre vira aviso com o código do erro, sem o caminho do disco", async () => {
+  const { raiz, env: envPasta } = raizFalsa({ "atas/a.md": "# A", "atas/b.md": "# B" });
+  const { projectId, connectionId } = fonteDePasta("atas", { escopo_padrao: { projeto: "demo" } });
+  // Um socket no lugar do arquivo: abrir falha com ENXIO, um erro sem tradução própria.
+  const servidor = net.createServer();
+  const coletores = pastaComGancho(() => {
+    fs.rmSync(path.join(raiz, "atas/b.md"));
+    servidor.listen(path.join(raiz, "atas/b.md"));
+  });
+  try {
+    const r =await coletar(connectionId, { env: envPasta, coletores });
+    assert.deepEqual(contagem(r), { novos: 1, atualizados: 0, iguais: 0, erro: null });
+    assert.deepEqual(r!.avisos, ["Arquivo b.md pulado: erro ENXIO."]);
+    assert.deepEqual(repo.listSources(projectId).map((s) => s.name), ["a.md"]);
+  } finally {
+    servidor.close();
+  }
+});
+
+test("pasta: mudança que só troca a data de mudança de atributos (ctime) faz o arquivo ser lido de novo", async () => {
+  const { raiz, env: envPasta } = raizFalsa({ "atas/a.md": "# A1" });
+  const arquivo = path.join(raiz, "atas/a.md");
+  const fixa = 1_700_000_000; // mesma data de modificação antes e depois
+  fs.utimesSync(arquivo, fixa, fixa);
+  const { connectionId } = fonteDePasta("atas", { escopo_padrao: { projeto: "demo" } });
+  assert.deepEqual(contagem(await coletar(connectionId, { env: envPasta })), { novos: 1, atualizados: 0, iguais: 0, erro: null });
+  const antes = fs.statSync(arquivo);
+  await new Promise((ok) => setTimeout(ok, 20));
+  // Mesmo tamanho, mesmo inode e mesma data de modificação: só o ctime denuncia a troca.
+  fs.writeFileSync(arquivo, "# A2");
+  fs.utimesSync(arquivo, fixa, fixa);
+  const depois = fs.statSync(arquivo);
+  assert.deepEqual([depois.size, depois.mtimeMs, depois.ino], [antes.size, antes.mtimeMs, antes.ino]);
+  assert.notEqual(depois.ctimeMs, antes.ctimeMs);
+  assert.deepEqual(contagem(await coletar(connectionId, { env: envPasta })), { novos: 0, atualizados: 1, iguais: 0, erro: null });
+});
+
+test("pasta: aviso de arquivo pulado passa pelo filtro de segredos antes de ser gravado", async () => {
+  const segredo = "segredo-de-teste-456";
+  const { raiz, env: envPasta } = raizFalsa({ "atas/a.md": "# A", [`atas/${segredo}.md`]: "# B" });
+  const fora = fs.mkdtempSync(path.join(os.tmpdir(), "ea-fora-"));
+  fs.writeFileSync(path.join(fora, "b.md"), "de fora");
+  const { connectionId } = fonteDePasta("atas", { escopo_padrao: { projeto: "demo" } });
+  const coletores = pastaComGancho(() => {
+    fs.rmSync(path.join(raiz, `atas/${segredo}.md`));
+    fs.symlinkSync(path.join(fora, "b.md"), path.join(raiz, `atas/${segredo}.md`));
+  });
+  const r = await coletar(connectionId, { env: { ...envPasta, GITHUB_TOKEN: segredo }, coletores });
+  assert.deepEqual(r!.avisos, ["Arquivo ***.md pulado: virou um atalho (link)."]);
+  assert.ok(!JSON.stringify(conns.toConexao(conns.getConnectionRow(connectionId)!).ultima_coleta).includes(segredo));
+});
+
+test("pasta: erro de verdade ao gravar um item para a coleta, em vez de virar só aviso", async () => {
+  const { env: envPasta } = raizFalsa({ "atas/a.md": "# A", "atas/b.md": "# B", "atas/c.md": "# C" });
+  const { connectionId } = fonteDePasta("atas", { escopo_padrao: { projeto: "demo" } });
+  const coletores = pastaComGancho((itens) => {
+    itens.find((i) => i.id_externo === "b.md")!.arquivo!.abrir = async () => {
+      throw new Error("disco indisponível (teste)");
+    };
+  });
+  const r = await coletar(connectionId, { env: envPasta, coletores });
+  assert.equal(r!.erro, "disco indisponível (teste)");
+  assert.deepEqual(r!.avisos, []);
+  assert.equal(conns.toConexao(conns.getConnectionRow(connectionId)!).estado, "erro");
+  // Com o disco de volta, a coleta seguinte lê o que faltou.
+  const deNovo = await coletar(connectionId, { env: envPasta });
+  assert.equal(deNovo!.erro, null);
+  assert.equal(deNovo!.novos + deNovo!.iguais, 3);
   assert.deepEqual(provisorios(), []);
 });
 
