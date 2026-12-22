@@ -20,6 +20,7 @@
  *
  * Módulo puro (sem banco): o envio, a montagem do arquivo e os testes usam as mesmas regras.
  */
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { formatarEscopo, type Escopo } from "../connections/escopo";
 import type { CampoDoDestino } from "./mapa";
@@ -58,6 +59,22 @@ export function problemaDoEscopo(escopo: Escopo): string | null {
  * a mudar.
  */
 export const rotuloDoEscopo = (escopo: Escopo) => formatarEscopo(escopo);
+
+/**
+ * Nome do arquivo de um escopo: legível e com um pedaço do hash do escopo, para dois escopos que viram o mesmo
+ * texto ("cliente=a/b" e "cliente=a.b") não darem o mesmo nome.
+ */
+export function nomeDoArquivo(modelo: string, escopo: Escopo, formato: "csv" | "json") {
+  const texto = rotuloDoEscopo(escopo);
+  const legivel = texto
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^\w-]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 80);
+  const hash = createHash("sha256").update(formatarEscopo(escopo)).digest("hex").slice(0, 8);
+  return `booster-${modelo}-${legivel || "escopo"}-${hash}.${formato}`;
+}
 
 /** Lê a lista de nomes do .env. Devolve a lista ou o motivo de não ter (cita só o nome da variável). */
 export function lerNomesDoBooster(env: Record<string, string | undefined> = process.env): { nomes: NomeProibido[] } | { erro: string } {

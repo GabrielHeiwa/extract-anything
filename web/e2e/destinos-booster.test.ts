@@ -173,7 +173,8 @@ test("computador: cria o destino do Booster, confere o mapa e baixa um arquivo p
     await arquivos.getByRole("row").filter({ hasText: "projeto=demo, sigilo=publico" }).getByText("Público: os nomes da lista saem trocados no arquivo").waitFor();
 
     const csv = await baixar(page, "Baixar CSV do escopo cliente=acme, projeto=demo");
-    assert.equal(csv.nome, "booster-vendas-cliente_acme_projeto_demo.csv");
+    // O pedaço do hash do escopo no fim evita dois escopos com o mesmo nome de arquivo.
+    assert.equal(csv.nome, "booster-vendas-cliente_acme_projeto_demo-5dcc2765.csv");
     assert.deepEqual([...csv.bytes.subarray(0, 3)], [0xef, 0xbb, 0xbf], "o Excel e o Booster leem acentos com o BOM");
     const linhas = csv.bytes.subarray(3).toString("utf8").split("\r\n");
     assert.equal(linhas[0], "Vendedor;Data;Cliente;Produto;Região;Quantidade;Valor;Escopo");

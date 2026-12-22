@@ -3,7 +3,8 @@
  *
  * Entram os conteúdos com envio `enviado` neste destino, um por conteúdo: a extração mais recente que ainda vale
  * (a última da versão, conteúdo não substituído). Os registros saem do mapa conferido daquela versão, então
- * uma revisão feita depois do envio já aparece no arquivo. Conteúdo que hoje está sem escopo fica de fora.
+ * uma revisão feita depois do envio já aparece no arquivo. Conteúdo que hoje está sem escopo fica de fora, e o
+ * que tem extração nova ainda não enviada (esperando revisão, por exemplo) também, até o envio dela.
  * Cada escopo é um arquivo separado (booster.ts).
  *
  * Desempenho: o resumo que a tela pede a cada poucos segundos só conta (não filtra nomes nem monta planilha);
@@ -36,6 +37,8 @@ export interface ArquivosDoDestino {
   grupos: GrupoDoArquivo[];
   /** Conteúdos enviados que ficaram fora (sem escopo hoje, mapa da versão apagado ou inválido). */
   fora: number;
+  /** Conteúdos enviados com extração nova que ainda não foi enviada: ficam fora até o envio dela. */
+  esperando: number;
   limite: number;
 }
 
@@ -62,12 +65,19 @@ function escolher(d: DestinationRow) {
 
   // Uma extração por conteúdo: a mais recente que ainda vale. Depois, na ordem em que foram feitas.
   const vistos = new Set<string>();
+  const comEnvio = new Set<string>();
   const runs: Run[] = [];
   for (const run of enviados) {
+    comEnvio.add(run.source_id);
     if (vistos.has(run.source_id) || !vale(run)) continue;
     vistos.add(run.source_id);
     runs.unshift(run);
   }
+  // Conteúdo enviado antes que hoje não tem extração que vale enviada: a nova espera o envio (revisão, fila ou
+  // bloqueio). Conteúdo substituído por outro não conta: ele saiu de vez.
+  const substituido = db().prepare("SELECT 1 FROM superseded_sources WHERE source_id = ?");
+  const esperando = [...comEnvio].filter((id) => !vistos.has(id) && !substituido.get(id)).length;
+
   // Mapa conferido e campos da resposta por versão (várias extrações usam a mesma). Mapa apagado ou que não
   // fecha mais com a versão: null, e o conteúdo fica fora.
   type MapaQueServe = { mapa: Mapa; respostas: ReturnType<typeof camposDaResposta> } | null;
@@ -112,7 +122,7 @@ function escolher(d: DestinationRow) {
       },
     });
   }
-  return { escolhidas, fora };
+  return { escolhidas, fora, esperando };
 }
 
 const modeloDo = (d: DestinationRow) => {
@@ -138,7 +148,7 @@ function listaUmaVez(env: Env) {
 
 /** Resumo dos arquivos do destino: um por escopo, só com contagens (sem filtrar nem montar a planilha). */
 export function arquivosDoDestino(d: DestinationRow, env: Env = process.env): ArquivosDoDestino {
-  const { escolhidas, fora: semEscopo } = escolher(d);
+  const { escolhidas, fora: semEscopo, esperando } = escolher(d);
   let fora = semEscopo;
   const porEscopo = new Map<string, { escopo: Escopo; conteudos: number; registros: number }>();
   for (const e of escolhidas) {
@@ -163,7 +173,7 @@ export function arquivosDoDestino(d: DestinationRow, env: Env = process.env): Ar
       excede: g.registros > MAX_LINHAS,
       bloqueio: bloqueioDo(g.escopo, lista),
     }));
-  return { modelo: modeloDo(d), grupos, fora, limite: MAX_LINHAS };
+  return { modelo: modeloDo(d), grupos, fora, esperando, limite: MAX_LINHAS };
 }
 
 /** A planilha de um escopo (só ele é montado e filtrado), ou o motivo de não sair. */

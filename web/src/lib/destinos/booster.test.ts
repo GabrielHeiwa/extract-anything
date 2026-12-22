@@ -11,6 +11,7 @@ import {
   lerNomesDoBooster,
   MAX_CELULA,
   montarPlanilha,
+  nomeDoArquivo,
   problemaDoEscopo,
   SIGILOS,
 } from "./booster";
@@ -246,12 +247,13 @@ test("dataset de exemplo: do envio ao arquivo, um por escopo, igual a docs/desti
     { escopo: "projeto=demo, sigilo=publico", publico: true, conteudos: 1, registros: 1, excede: false, bloqueio: null },
   ]);
   assert.equal(resumo.fora, 0);
+  assert.equal(resumo.esperando, 0);
   assert.equal(resumo.limite, 10000);
 
   const r = await baixar(d.id, `?escopo=${encodeURIComponent("cliente=acme, projeto=demo")}`);
   assert.equal(r.status, 200);
   assert.equal(r.headers.get("content-type"), "text/csv; charset=utf-8");
-  assert.equal(r.headers.get("content-disposition"), 'attachment; filename="booster-vendas-cliente_acme_projeto_demo.csv"');
+  assert.equal(r.headers.get("content-disposition"), 'attachment; filename="booster-vendas-cliente_acme_projeto_demo-5dcc2765.csv"');
   assert.equal(r.headers.get("x-registros"), "5");
   assert.equal(r.headers.get("x-nomes-trocados"), "0");
   // Byte a byte (o text() tiraria o BOM).
@@ -262,7 +264,7 @@ test("dataset de exemplo: do envio ao arquivo, um por escopo, igual a docs/desti
 
   const rPub = await baixar(d.id, `?escopo=${encodeURIComponent("projeto=demo, sigilo=publico")}&formato=json`);
   assert.equal(rPub.headers.get("x-nomes-trocados"), "2");
-  assert.equal(rPub.headers.get("content-disposition"), 'attachment; filename="booster-vendas-projeto_demo_sigilo_publico.json"');
+  assert.equal(rPub.headers.get("content-disposition"), 'attachment; filename="booster-vendas-projeto_demo_sigilo_publico-f8658f89.json"');
   const pub = await rPub.json();
   assert.deepEqual(pub.registros, [
     {
@@ -365,6 +367,65 @@ test("célula: 15 algarismos como as planilhas, -0 vira 0 e data que não existe
   assert.equal(celula("2024-02-29", data), "29/02/2024");
 });
 
+test("nome do arquivo: escopos que viram o mesmo texto não dão o mesmo nome", () => {
+  const ab = nomeDoArquivo("vendas", { cliente: "a/b" }, "csv");
+  const aPontoB = nomeDoArquivo("vendas", { cliente: "a.b" }, "csv");
+  assert.equal(ab, "booster-vendas-cliente_a_b-76592f22.csv");
+  assert.equal(aPontoB, "booster-vendas-cliente_a_b-028407d7.csv");
+  assert.equal(nomeDoArquivo("vendas", { cliente: "a/b" }, "json"), "booster-vendas-cliente_a_b-76592f22.json");
+});
+
+test("catálogo: Volumes e Peso do romaneio são número, e o contracheque acha proventos e descontos pelos sinônimos", () => {
+  const tipoDe = (tipo: keyof typeof TIPOS, nome: string) => TIPOS[tipo].campos.find((c) => c.nome === nome)?.tipo;
+  assert.equal(tipoDe("booster-romaneio", "volumes"), "numero");
+  assert.equal(tipoDe("booster-romaneio", "peso"), "numero");
+  assert.equal(tipoDe("booster-contracheque", "proventos"), "numero");
+  assert.equal(tipoDe("booster-contracheque", "descontos"), "numero");
+  const schema = {
+    type: "object",
+    properties: {
+      itens: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: Object.fromEntries(
+            ["funcionario", "cargo", "codigo", "descricao", "referencia", "vencimentos", "debitos"].map((k) => [k, { type: k === "vencimentos" || k === "debitos" ? "number" : "string" }]),
+          ),
+        },
+      },
+    },
+  };
+  const q = repo.loadQuestionnaire(repo.getVersion(repo.getProject(repo.createProject(`Folha ${Math.random()}`, "", schema).id)!.active_version_id!)!);
+  const s = sugerirMapa(campos("booster-contracheque"), camposDaResposta(q));
+  const par = Object.fromEntries(s.mapa.itens.map((i) => [i.destino, i.origens]));
+  assert.deepEqual(par.proventos, ["itens[].vencimentos"]);
+  assert.deepEqual(par.descontos, ["itens[].debitos"]);
+});
+
+test("resposta da extração: só entra o que foi respondido", () => {
+  const p = repo.createProject(`Vendas ${Math.random()}`, "", SCHEMA_VENDAS);
+  const versao = repo.getVersion(repo.getProject(p.id)!.active_version_id!)!;
+  const fonte = repo.insertSource({ projectId: p.id, kind: "document", name: "x.txt", origin: "x.txt" });
+  const run = repo.createRun(fonte.id, versao.id, "full");
+  const hash = repo.loadQuestionnaire(versao).byKey.get("vendas")!.definitionHash;
+  repo.insertAnswer({
+    run_id: run.id,
+    source_id: fonte.id,
+    version_id: versao.id,
+    question_key: "vendas",
+    definition_hash: hash,
+    status: "not_found",
+    value: JSON.stringify(VENDA_1),
+    original_value: null,
+    evidence: "[]",
+    confidence: "low",
+    confidence_reasons: "[]",
+    reused_from: null,
+    reviewed: 0,
+  });
+  assert.deepEqual(envio.respostaDaExecucao(run.id), {});
+});
+
 async function destinoDeVendas() {
   process.env.GALILEU_NOMES_PROIBIDOS_FILE = LISTA;
   const p = repo.createProject(`Vendas ${Math.random()}`, "", SCHEMA_VENDAS);
@@ -395,6 +456,32 @@ test("dataset: sigilo que hoje está escrito de outro jeito bloqueia o arquivo, 
   assert.match(resumo.grupos[0].bloqueio, /sigilo "público" não existe/);
   const r = await baixar(d.id, `?escopo=${encodeURIComponent("projeto=demo, sigilo=público")}`);
   assert.equal(r.status, 409);
+});
+
+test("dataset: extração nova ainda não enviada tira o conteúdo do arquivo e o resumo avisa", async () => {
+  const { p, versao, d, avaliar } = await destinoDeVendas();
+  const acme = { cliente: "acme", projeto: "demo" };
+  const a = conteudo(p.id, versao.id, "a.txt", acme, [{ ...VENDA_1[0], produto: "Extração 1" }]);
+  conteudo(p.id, versao.id, "b.txt", acme, [VENDA_2[0]]);
+  avaliar();
+  await enviarTudo(d.id);
+
+  const nova = extrair(a.fonte.id, versao.id, [{ ...VENDA_1[0], produto: "Extração 2" }]);
+  envio.avaliarEnviosDaExecucao(nova.id); // fica na fila: ainda não foi enviada
+  const antes = await (await baixar(d.id)).json();
+  assert.deepEqual(antes.grupos.map((g: { escopo: string; conteudos: number; registros: number }) => [g.escopo, g.conteudos, g.registros]), [["cliente=acme, projeto=demo", 1, 1]]);
+  assert.equal(antes.esperando, 1);
+  assert.equal(antes.fora, 0);
+  const txt = Buffer.from(await (await baixar(d.id, `?escopo=${encodeURIComponent("cliente=acme, projeto=demo")}`)).arrayBuffer()).toString("utf8");
+  assert.doesNotMatch(txt, /Extração 1/);
+
+  await enviarTudo(d.id);
+  const depois = await (await baixar(d.id)).json();
+  assert.equal(depois.esperando, 0);
+  assert.equal(depois.grupos[0].conteudos, 2);
+  const txt2 = Buffer.from(await (await baixar(d.id, `?escopo=${encodeURIComponent("cliente=acme, projeto=demo")}`)).arrayBuffer()).toString("utf8");
+  assert.match(txt2, /Extração 2/);
+  assert.doesNotMatch(txt2, /Extração 1/);
 });
 
 test("dataset: com duas versões do questionário, o conteúdo entra uma vez, pela extração mais nova", async () => {

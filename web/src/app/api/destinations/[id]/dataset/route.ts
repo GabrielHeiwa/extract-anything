@@ -1,18 +1,10 @@
-import { csvDoBooster, jsonDoBooster } from "@/lib/destinos/booster";
+import { csvDoBooster, jsonDoBooster, nomeDoArquivo } from "@/lib/destinos/booster";
 import { TIPOS } from "@/lib/destinos/catalogo";
 import { arquivosDoDestino, planilhaDoEscopo } from "@/lib/destinos/dataset";
 import { getDestinationRow } from "@/lib/destinos/repo";
 import { fail, ok, route, type Params } from "@/lib/http";
 
 export const dynamic = "force-dynamic";
-
-const nomeDoArquivo = (texto: string) =>
-  texto
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^\w-]+/g, "_")
-    .replace(/^_+|_+$/g, "")
-    .slice(0, 80);
 
 /**
  * Arquivos de um destino do Booster Reports.
@@ -33,11 +25,10 @@ export const GET = route(async (req, { params }: Params<"id">) => {
   if (formato !== "csv" && formato !== "json") return fail(400, "formato: csv ou json");
   const r = planilhaDoEscopo(d, escopo);
   if ("erro" in r) return fail(r.status, r.erro);
-  const arquivo = `booster-${modelo.modelo}-${nomeDoArquivo(escopo) || "escopo"}.${formato}`;
   return new Response(formato === "csv" ? csvDoBooster(r.planilha) : jsonDoBooster(r.planilha), {
     headers: {
       "content-type": formato === "csv" ? "text/csv; charset=utf-8" : "application/json; charset=utf-8",
-      "content-disposition": `attachment; filename="${arquivo}"`,
+      "content-disposition": `attachment; filename="${nomeDoArquivo(modelo.modelo, r.escopo, formato)}"`,
       "x-registros": String(r.planilha.linhas.length),
       "x-nomes-trocados": String(r.planilha.trocas),
     },
