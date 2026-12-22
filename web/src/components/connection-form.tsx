@@ -5,6 +5,8 @@ import { caminhoDaPastaValido } from "@/lib/connections/caminho-da-pasta";
 import { formatarEscopo, lerEscopo, type Escopo, type RegraDeEscopo } from "@/lib/connections/escopo";
 import { normalizarRepo, repoGithubValido } from "@/lib/connections/github-repo";
 
+const PR_SEM_PUBLICO = "conteúdo de pull request não pode ter sigilo=publico";
+
 /** Situação das issues (ou dos pull requests) que a fonte traz do GitHub. */
 export type IssueState = "open" | "closed" | "all";
 
@@ -105,10 +107,17 @@ export function ConnectionForm({
   // Mesma regra do servidor; a raiz liberada e os links só o servidor confere.
   const caminhoInvalido = caminhoLimpo !== "" && !caminhoDaPastaValido(caminhoLimpo);
   const configPronta = ehPasta ? caminhoLimpo !== "" && !caminhoInvalido : repoLimpo !== "" && !repoInvalido;
+  // Mesma regra do servidor: conteúdo de pull request nunca sai como público.
+  const publicoEmPr = (escopo: Escopo, campo: string) =>
+    tipo === "github-prs" && escopo.sigilo?.toLowerCase() === "publico" ? [`${campo}: ${PR_SEM_PUBLICO}`] : [];
   const padrao = lerEscopo(escopoPadrao, "Escopo padrão");
-  const regrasLidas = regras.map((r, i) => ({ ...r, lido: lerEscopo(r.escopo, `Regra ${i + 1}`) }));
+  const problemasDoPadrao = [...padrao.problemas, ...publicoEmPr(padrao.escopo, "Escopo padrão")];
+  const regrasLidas = regras.map((r, i) => {
+    const lido = lerEscopo(r.escopo, `Regra ${i + 1}`);
+    return { ...r, lido: { ...lido, problemas: [...lido.problemas, ...publicoEmPr(lido.escopo, `Regra ${i + 1}`)] } };
+  });
   const problemasDoEscopo = [
-    ...padrao.problemas,
+    ...problemasDoPadrao,
     ...regrasLidas.flatMap((r, i) => [
       ...(!r.label.trim() ? [`Regra ${i + 1}: informe o rótulo`] : []),
       ...(!r.escopo.trim() ? [`Regra ${i + 1}: informe o escopo, como cliente=acme`] : []),
@@ -273,6 +282,7 @@ export function ConnectionForm({
           O escopo identifica a quem o item pertence. Cada rótulo substitui apenas os valores que define.
           Se as regras discordarem ou faltar escopo, o item fica fora do CSV até você decidir.
           {initial && " Ao salvar, as regras também se aplicam aos itens pendentes. Os demais mantêm o escopo."}
+          {tipo === "github-prs" && " Pull request nunca sai como público: sigilo=publico é recusado."}
         </p>
         <div className="grid content-start gap-1 sm:max-w-md">
           <label className="grid gap-1">
@@ -282,14 +292,14 @@ export function ConnectionForm({
               value={escopoPadrao}
               onChange={(e) => setEscopoPadrao(e.target.value)}
               placeholder="projeto=demo"
-              aria-invalid={padrao.problemas.length > 0}
+              aria-invalid={problemasDoPadrao.length > 0}
               aria-describedby={`${uid}-padrao`}
               autoCapitalize="off"
               spellCheck={false}
             />
           </label>
-          <span id={`${uid}-padrao`} className={`text-xs ${padrao.problemas.length ? "text-fault" : "muted"}`}>
-            {padrao.problemas[0] ?? "Pares chave=valor separados por vírgula. Vale para todo item da fonte."}
+          <span id={`${uid}-padrao`} className={`text-xs ${problemasDoPadrao.length ? "text-fault" : "muted"}`}>
+            {problemasDoPadrao[0] ?? "Pares chave=valor separados por vírgula. Vale para todo item da fonte."}
           </span>
         </div>
 
