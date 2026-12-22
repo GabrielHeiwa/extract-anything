@@ -1,7 +1,7 @@
 /** Agregações do dashboard, geradas automaticamente a partir do tipo de cada pergunta. */
 import { db, parseJson } from "./db";
 import type { Question } from "./questionnaire";
-import { getVersion, latestDoneRuns, listSources, loadQuestionnaire } from "./repo";
+import { getVersion, latestDoneRuns, listSources, loadQuestionnaire, scopeOf } from "./repo";
 import { countReview } from "./review";
 import type { AnswerRow, JSONSchema } from "./types";
 
@@ -138,6 +138,8 @@ export function dashboardData(projectId: string, versionId: string) {
       sourceStatus,
       tokens,
       review: countReview(answers),
+      // Conteúdos de fontes conectadas que esperam uma decisão de escopo (não saem na exportação).
+      semEscopo: sources.filter((s) => s.scope_status === "needs_scope").length,
     },
     questions: qn.questions.map((q) => statsFor(q, byKey.get(q.key) ?? [], runs.length)),
   };
@@ -150,7 +152,7 @@ export function tableData(projectId: string, versionId: string) {
   const qn = loadQuestionnaire(version);
   const runs = latestDoneRuns(versionId);
   const sources = new Map(listSources(projectId).map((s) => [s.id, s]));
-  const rows = runs.map((run) => {
+  const rows = runs.filter((run) => sources.has(run.source_id)).map((run) => {
     const answers = db().prepare("SELECT * FROM answers WHERE run_id = ?").all(run.id) as AnswerRow[];
     const byKey = new Map(answers.map((a) => [a.question_key, a]));
     const src = sources.get(run.source_id);
@@ -159,6 +161,9 @@ export function tableData(projectId: string, versionId: string) {
       runId: run.id,
       name: src?.name ?? run.source_id,
       kind: src?.kind ?? "",
+      // Escopo do conteúdo (gravado antes do modelo). null + estado null = enviado à mão, fora das regras de escopo.
+      escopo: src ? scopeOf(src) : null,
+      escopoEstado: src?.scope_status ?? null,
       values: Object.fromEntries(
         qn.questions.map((q) => {
           const a = byKey.get(q.key);

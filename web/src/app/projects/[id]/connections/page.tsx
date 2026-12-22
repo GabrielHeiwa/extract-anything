@@ -3,7 +3,9 @@ import { useParams } from "next/navigation";
 import { Fragment, useState, useSyncExternalStore } from "react";
 import { ConnectionForm, agendaLabel, type ConnectionDraft, type IssueState } from "@/components/connection-form";
 import { api, useJson } from "@/components/hooks";
+import { EscopoResumo, PrecisamDeEscopo } from "@/components/precisam-de-escopo";
 import { Badge, Card, ErrorBox, formatDate, type Tone } from "@/components/ui";
+import type { Escopo, RegraDeEscopo } from "@/lib/connections/escopo";
 
 type ConnectionState = "ativa" | "na_fila" | "pausada" | "coletando" | "erro";
 
@@ -28,6 +30,9 @@ interface ConnectionRow {
   proxima_coleta: string | null;
   ultima_coleta: Collection | null;
   itens_total: number;
+  escopo_padrao: Escopo;
+  regras_escopo: RegraDeEscopo[];
+  sem_escopo: number;
 }
 
 const ESTADO: Record<ConnectionState, [Tone, string]> = {
@@ -274,7 +279,7 @@ export default function ConnectionsPage() {
   );
 
   return (
-    <div className="grid gap-5">
+    <div className="grid min-w-0 grid-cols-1 gap-5">
       <Card
         title={
           <span>
@@ -304,7 +309,17 @@ export default function ConnectionsPage() {
             <h3 className="mb-3 font-semibold">{editing === "nova" ? "Nova fonte: GitHub Issues" : `Editar “${editingRow?.nome}”`}</h3>
             <ConnectionForm
               key={editing}
-              initial={editingRow ? { nome: editingRow.nome, config: editingRow.config, agenda_min: editingRow.agenda_min } : undefined}
+              initial={
+                editingRow
+                  ? {
+                      nome: editingRow.nome,
+                      config: editingRow.config,
+                      agenda_min: editingRow.agenda_min,
+                      escopo_padrao: editingRow.escopo_padrao,
+                      regras_escopo: editingRow.regras_escopo,
+                    }
+                  : undefined
+              }
               onSubmit={salvar}
               onCancel={() => setEditing(null)}
             />
@@ -357,6 +372,7 @@ export default function ConnectionsPage() {
                         <td className="max-w-sm">
                           <div className="font-medium">{c.nome}</div>
                           <Origem c={c} />
+                          <EscopoResumo c={c} />
                           <Erro c={c} />
                           {verHistorico(c)}
                         </td>
@@ -397,6 +413,7 @@ export default function ConnectionsPage() {
                     <div className="min-w-0">
                       <div className="font-medium">{c.nome}</div>
                       <Origem c={c} />
+                      <EscopoResumo c={c} />
                     </div>
                     <EstadoBadge estado={c.estado} />
                   </div>
@@ -429,6 +446,8 @@ export default function ConnectionsPage() {
             </ul>
           ))}
       </Card>
+
+      {!loading && <PrecisamDeEscopo projectId={id} largo={largo} onDecidido={reload} />}
     </div>
   );
 }

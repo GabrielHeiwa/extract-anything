@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useRef, useState } from "react";
+import { EscopoDoConteudo } from "@/components/escopo-do-conteudo";
 import { api, useJson } from "@/components/hooks";
 import { ReprocessPanel } from "@/components/reprocess-panel";
 import { Badge, Card, ErrorBox, StatusBadge, formatBytes, formatDate } from "@/components/ui";
@@ -19,6 +20,9 @@ interface SourceRow {
   created_at: string;
   last_run_status: string | null;
   last_run_version: number | null;
+  scope: string | null;
+  scope_status: string | null;
+  scope_note: string | null;
 }
 
 export default function SourcesPage() {
@@ -106,7 +110,7 @@ export default function SourcesPage() {
   }, {});
 
   return (
-    <div className="grid gap-5">
+    <div className="grid grid-cols-1 gap-5">
       <div className="grid gap-4 md:grid-cols-2">
         <div
           className={`panel flex cursor-pointer flex-col items-center justify-center gap-2 border-dashed p-6 text-center ${
@@ -205,6 +209,7 @@ export default function SourcesPage() {
                       {s.name}
                     </Link>
                     {s.kind === "web" && s.name !== s.origin && <div className="muted truncate text-xs">{s.origin}</div>}
+                    <EscopoDoConteudo escopo={s.scope} estado={s.scope_status} motivo={s.scope_note} />
                     {s.error && <div className="text-xs text-fault">{s.error}</div>}
                   </td>
                   <td>

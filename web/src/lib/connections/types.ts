@@ -4,6 +4,7 @@
  *
  * O banco usa nomes em inglês como o resto do schema; a API usa os nomes do contrato combinado com a tela (pt-BR).
  */
+import type { Escopo, RegraDeEscopo } from "./escopo";
 
 /** Tipos de coletor. Só `github-issues` existe hoje; os outros já têm lugar no modelo. */
 export const TIPOS_DE_CONEXAO = ["github-issues", "github-prs", "pasta", "url", "whatsapp", "canal-openbot"] as const;
@@ -23,6 +24,10 @@ export interface ConnectionRow {
   cursor: string | null;
   next_run_at: string | null;
   collecting_since: string | null;
+  /** JSON { chave: valor }: escopo padrão de todo item da fonte (escopo.ts). */
+  scope_default: string;
+  /** JSON [{ label, escopo }]: regras por label, que vencem o padrão. */
+  scope_rules: string;
   created_at: string;
   updated_at: string;
 }
@@ -128,8 +133,33 @@ export interface Conexao {
   proxima_coleta: string | null;
   ultima_coleta: Coleta | null;
   itens_total: number;
+  /** Escopo padrão de todo item da fonte ({} = sem padrão). */
+  escopo_padrao: Escopo;
+  /** Regras por label: vencem o padrão nas chaves que definem. */
+  regras_escopo: RegraDeEscopo[];
+  /** Itens da fonte que estão em "precisa de escopo" (fora da exportação até alguém decidir). */
+  sem_escopo: number;
   criada_em: string;
   atualizada_em: string;
+}
+
+/** Escopo gravado no conteúdo do item. null em `escopo_estado` = o conteúdo foi apagado do projeto. */
+export type EstadoDoEscopo = "resolvido" | "precisa";
+
+/** Conteúdo que ficou sem escopo e espera uma decisão humana (de fonte conectada, upload manual ou site). */
+export interface ItemSemEscopo {
+  source_id: string;
+  /** Upload manual ou site, fora das fontes conectadas. */
+  enviado_a_mao: boolean;
+  /** null se veio à mão ou se a fonte conectada foi apagada depois da coleta. */
+  conexao_id: string | null;
+  conexao_nome: string | null;
+  id_externo: string | null;
+  titulo: string;
+  url: string;
+  tags: string[];
+  motivo: string;
+  coletado_em: string;
 }
 
 export interface ItemDaConexao {
@@ -142,6 +172,11 @@ export interface ItemDaConexao {
   coleta_id: string;
   /** Conteúdo do projeto criado para esta versão (null se a pessoa apagou o conteúdo). */
   source_id: string | null;
+  /** Escopo gravado no conteúdo (null enquanto precisa de escopo ou se o conteúdo foi apagado). */
+  escopo: Escopo | null;
+  escopo_estado: EstadoDoEscopo | null;
+  /** De onde veio o escopo, ou por que o item precisa de escopo. */
+  escopo_nota: string | null;
   atualizado_em: string;
   coletado_em: string;
 }

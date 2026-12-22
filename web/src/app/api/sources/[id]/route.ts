@@ -1,12 +1,14 @@
 import fs from "node:fs";
 import path from "node:path";
 import { UPLOAD_DIR } from "@/lib/config";
+import { validarEscopo } from "@/lib/connections/escopo";
 import { parseJson } from "@/lib/db";
 import { fail, ok, route, type Params } from "@/lib/http";
 import { scheduleRun } from "@/lib/pipeline";
 import { enqueue } from "@/lib/queue";
 import {
   answersForRun,
+  decideScope,
   deleteSource,
   getNormalization,
   getProject,
@@ -66,7 +68,10 @@ export const GET = route(async (req, { params }: Params<"id">) => {
   });
 });
 
-/** Ações: { action: "retry" } refaz a normalização; { action: "rerun", mode? } nova execução na versão ativa. */
+/**
+ * Ações: { action: "retry" } refaz a normalização; { action: "rerun", mode? } nova execução na versão ativa;
+ * { action: "scope", escopo: { chave: valor } } decide o escopo de um item que ficou em "precisa de escopo".
+ */
 export const POST = route(async (req, { params }: Params<"id">) => {
   const { id } = await params;
   const source = getSource(id);
@@ -84,6 +89,13 @@ export const POST = route(async (req, { params }: Params<"id">) => {
     if (source.status !== "ready") return fail(400, "Conteúdo ainda não está pronto");
     const run = scheduleRun(id, versionId, body.mode === "full" ? "full" : "incremental");
     return ok({ run, alreadyPending: !run });
+  }
+  if (body.action === "scope") {
+    const { escopo, problemas } = validarEscopo(body.escopo, "escopo");
+    if (!problemas.length && !Object.keys(escopo).length) problemas.push("escopo: pelo menos um par chave=valor");
+    if (problemas.length) return fail(400, "Escopo inválido", problemas);
+    if (!decideScope(id, escopo, "decidido por uma pessoa na tela")) return fail(409, "Este conteúdo não está esperando escopo");
+    return ok({ source: getSource(id) });
   }
   return fail(400, "Ação desconhecida");
 });
