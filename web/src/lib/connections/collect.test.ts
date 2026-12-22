@@ -142,7 +142,7 @@ test("validarEntrada: POST completo e PATCH parcial", () => {
     (err: unknown) => err instanceof ConfigInvalida && err.problems.length === 3,
   );
   assert.throws(
-    () => validarEntrada({ tipo: "pasta", nome: "x", config: {} }, false),
+    () => validarEntrada({ tipo: "url", nome: "x", config: {} }, false),
     (err: unknown) => err instanceof ConfigInvalida && /ainda não tem coletor/.test(err.problems[0]),
   );
   const e = validarEntrada({ nome: "Novo nome", pausada: true }, true, "github-issues");
