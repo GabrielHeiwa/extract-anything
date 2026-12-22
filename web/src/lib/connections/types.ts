@@ -4,6 +4,7 @@
  *
  * O banco usa nomes em inglês como o resto do schema; a API usa os nomes do contrato combinado com a tela (pt-BR).
  */
+import type { FileHandle } from "node:fs/promises";
 import type { Escopo, RegraDeEscopo } from "./escopo";
 
 /** Tipos de coletor. Só `github-issues` existe hoje; os outros já têm lugar no modelo. */
@@ -60,9 +61,24 @@ export interface ConnectionItemRow {
   external_updated_at: string;
   superseded_at: string | null;
   created_at: string;
+  /** Assinatura barata da origem (ItemColetado.assinatura) da última leitura. */
+  signature: string | null;
 }
 
 // ---------- contrato do coletor ----------
+
+/** Arquivo local de um item: a coleta lê em pedaços, calculando o hash, sem carregar tudo na memória. */
+export interface ArquivoDoItem {
+  /** Extensão sem o ponto, minúscula: decide o formato do conteúdo. */
+  ext: string;
+  /** Teto em bytes, conferido durante a leitura (o arquivo pode crescer depois de listado). */
+  maxBytes: number;
+  /**
+   * Abre o arquivo já conferido pelo coletor (por exemplo: sem seguir link, dentro da raiz). Lança
+   * `ItemIgnorado` quando o arquivo não pode ou não deve ser lido.
+   */
+  abrir(): Promise<FileHandle>;
+}
 
 /** O que todo coletor devolve por item (contrato único, seção 11.1 da proposta). */
 export interface ItemColetado {
@@ -71,8 +87,13 @@ export interface ItemColetado {
   titulo: string;
   /** Texto do item. Hoje todos os coletores entregam texto (markdown); `arquivo` fica para coletores de arquivo. */
   conteudo?: string;
-  /** Caminho de um arquivo local já baixado (alternativa a `conteudo`). */
-  arquivo?: string;
+  /** Arquivo local (alternativa a `conteudo`). */
+  arquivo?: ArquivoDoItem;
+  /**
+   * Assinatura barata da origem (ex.: tamanho e datas do arquivo). Igual à da versão mais recente = nada mudou,
+   * e a coleta nem lê o conteúdo. Sem ela, a coleta sempre lê e compara pelo hash.
+   */
+  assinatura?: string;
   url: string;
   tags: string[];
   /** Data de atualização na origem (ISO). Vira o cursor da próxima coleta. */
@@ -106,6 +127,12 @@ export interface ListaDoColetor {
    */
   avisos?: string[];
 }
+
+/**
+ * Um item que não pode ser gravado nesta coleta (arquivo sem permissão, grande demais, trocado por um atalho):
+ * vira aviso e a coleta segue com os outros. A mensagem vai para a tela: nunca leva o caminho do disco.
+ */
+export class ItemIgnorado extends Error {}
 
 export class ConfigInvalida extends Error {
   constructor(public problems: string[]) {

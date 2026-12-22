@@ -347,7 +347,15 @@ export function latestItem(connectionId: string, externalId: string) {
     .get(connectionId, externalId) as ConnectionItemRow | undefined;
 }
 
-export function insertItemVersion(i: Omit<ConnectionItemRow, "id" | "superseded_at" | "created_at">, previousId?: string) {
+/** Guarda a assinatura nova de um item cujo conteúdo não mudou (ex.: arquivo tocado sem mudar nada). */
+export function updateItemSignature(id: string, signature: string | null) {
+  db().prepare("UPDATE connection_items SET signature = ? WHERE id = ?").run(signature, id);
+}
+
+export function insertItemVersion(
+  i: Omit<ConnectionItemRow, "id" | "superseded_at" | "created_at" | "signature"> & { signature?: string | null },
+  previousId?: string,
+) {
   const ts = now();
   const tx = db().transaction(() => {
     if (previousId) {
@@ -363,10 +371,24 @@ export function insertItemVersion(i: Omit<ConnectionItemRow, "id" | "superseded_
     db()
       .prepare(
         `INSERT INTO connection_items (id, connection_id, external_id, version, content_hash, source_id, run_id, title, url, tags,
-           external_updated_at, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           external_updated_at, created_at, signature)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(newId(), i.connection_id, i.external_id, i.version, i.content_hash, i.source_id, i.run_id, i.title, i.url, i.tags, i.external_updated_at, ts);
+      .run(
+        newId(),
+        i.connection_id,
+        i.external_id,
+        i.version,
+        i.content_hash,
+        i.source_id,
+        i.run_id,
+        i.title,
+        i.url,
+        i.tags,
+        i.external_updated_at,
+        ts,
+        i.signature ?? null,
+      );
   });
   tx();
 }
