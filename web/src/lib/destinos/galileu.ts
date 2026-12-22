@@ -14,7 +14,7 @@
  *  - O endereço da fonte vai sem usuário e senha e sem o que vem depois de "?" ou "#" (pode ter token ou nome).
  *    Vale também para o título da fonte quando ele é um endereço (página sem título, link direto de arquivo).
  *    Endereço que não dá para ler ou decodificar não vai (na dúvida, não manda). Site com acento, guardado na
- *    forma "xn--" (punycode), é lido na forma legível antes de conferir os nomes.
+ *    forma "xn--" (punycode), é conferido nas duas formas: a legível e o "xn--" que sai.
  *  - Quando o corte tirou algo que separa uma página de outra (consulta, usuário, rota depois de "#/" ou "#!"),
  *    a referência da fonte é `extract-anything:<id>`, para páginas diferentes não virarem uma fonte só.
  */
@@ -138,8 +138,9 @@ function textosDoEndereco(endereco: string): string[] | null {
   }
   if (/%[0-9a-f]{2}/i.test(texto)) return null;
   // Site com acento vem como "xn--..." (punycode): sem isto, "acme-demonstração" vira "xn--acme-demonstrao-xkb1e".
-  texto = texto.replace(/xn--[a-z0-9-]+/gi, (p) => domainToUnicode(p) || p);
-  return [texto.replace(/[-_.+/]+/g, " "), texto.replace(/[^\p{L}\p{N}]+/gu, " ")];
+  // Confere as duas formas: a legível e o texto "xn--" que é o que sai (nele o nome pode estar inteiro).
+  const legivel = texto.replace(/xn--[a-z0-9-]+/gi, (p) => domainToUnicode(p) || p);
+  return [texto, legivel].flatMap((t) => [t.replace(/[-_.+/]+/g, " "), t.replace(/[^\p{L}\p{N}]+/gu, " ")]);
 }
 
 /** O endereço tem nome da lista, ou não dá para conferir. */

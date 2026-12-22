@@ -374,3 +374,22 @@ test("endereço: HTTPS em maiúsculas, conferência no endereço limpo e no orig
   assert.equal(fonteCom("https://exemplo.test/Fulano%25252520Demo", "publico").url, null);
   assert.equal(fonteCom("https://exemplo.test/outro%25252520texto", "publico").url, null);
 });
+
+test("site com acento (punycode): o nome inteiro no texto que sai (xn--) também conta", () => {
+  const lista = lerListaDeNomes("Fulano Demo\nAcme Demonstração => (cliente)");
+  const fonteCom = (endereco: string, sigilo?: string) =>
+    montarCartoes({ ...pedido, escopo: sigilo ? { sigilo } : { cliente: "acme" }, fonte: { ...pedido.fonte, nome: endereco, origem: endereco } }, lista).fonte;
+  for (const endereco of [
+    "https://fulano-demoé.exemplo.test/x",
+    "https://xn--fulano-demo-lbb.exemplo.test/x",
+    "https://exemplo.test/docs/xn--fulano-demo/ata",
+    // Dois "xn--" no site, nome no segundo; e "XN--" maiúsculo no caminho.
+    "https://xn--caf-dma.xn--acme-demonstrao-xkb1e.exemplo.test/x",
+    "https://exemplo.test/XN--ACME-DEMONSTRAO-XKB1E",
+  ]) {
+    const publico = fonteCom(endereco, "publico");
+    assert.equal(publico.url, null, endereco);
+    assert.equal(publico.referencia, "extract-anything:src-1", endereco);
+    for (const sigilo of [undefined, "publico"]) assert.doesNotMatch(fonteCom(endereco, sigilo).titulo, /fulano|acme|xn--/i, `${endereco} ${sigilo}`);
+  }
+});

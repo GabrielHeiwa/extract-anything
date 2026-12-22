@@ -30,3 +30,8 @@ test("lista de nomes: \"Nome =>\" sem texto de troca usa a troca padrão", () =>
   assert.deepEqual(lerListaDeNomes("Fulano Demo =>"), [{ nome: "Fulano Demo", troca: TROCA_PADRAO }]);
   assert.equal(filtrarNomes("Visto por Fulano Demo", lerListaDeNomes("Fulano Demo =>  ")).texto, `Visto por ${TROCA_PADRAO}`);
 });
+
+test("filtro: muitos espaços antes do nome e troca que contém o nome: troca cada um uma vez", () => {
+  const r = filtrarNomes(`a${" ".repeat(40)}Fulano Demo e Fulano Demo.`, lerListaDeNomes("Fulano Demo => (Fulano Demo removido)"));
+  assert.deepEqual(r, { texto: `a${" ".repeat(40)}(Fulano Demo removido) e (Fulano Demo removido).`, trocas: 2 });
+});
