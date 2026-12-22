@@ -127,10 +127,12 @@ export async function coletar(connectionId: string, deps: DepsDaColeta = {}) {
   const counts = { novos: 0, atualizados: 0, iguais: 0 };
   let cursor = conn.cursor;
   let erro: string | null = null;
+  const avisos: string[] = [];
   try {
     const coletor = coletorDe(conn.type, deps.coletores ?? COLETORES);
     const config = coletor.validarConfig(parseJson(conn.config, {}));
     const lista = await coletor.listarNovos(config, conn.cursor, { fetch: deps.fetch ?? fetch, env });
+    avisos.push(...(lista.avisos ?? []).map((a) => semSegredos(a, env)));
     for (const item of lista.itens) {
       const r = await gravarItem(conn, runId, item);
       if (r === "novo") counts.novos++;
@@ -144,8 +146,8 @@ export async function coletar(connectionId: string, deps: DepsDaColeta = {}) {
   } catch (err) {
     erro = semSegredos((err as Error).message || String(err), env);
   } finally {
-    finishRun(runId, counts, erro);
+    finishRun(runId, counts, erro, avisos);
     releaseConnection(conn.id, cursor, conn.config, now());
   }
-  return { runId, ...counts, erro };
+  return { runId, ...counts, erro, avisos };
 }
