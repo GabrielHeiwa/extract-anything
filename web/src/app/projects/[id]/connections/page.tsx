@@ -26,6 +26,8 @@ interface Collection {
   atualizados: number;
   iguais: number;
   erro: string | null;
+  /** Itens pulados sem derrubar a coleta (arquivo ilegível, teto atingido, PR que falhou). */
+  avisos: string[];
 }
 
 interface ConnectionRow {
@@ -145,9 +147,31 @@ function Agenda({ c }: { c: ConnectionRow }) {
 }
 
 function Erro({ c }: { c: ConnectionRow }) {
-  const erro = c.ultima_coleta && !c.ultima_coleta.ok ? c.ultima_coleta.erro : null;
-  if (!erro) return null;
-  return <div className="mt-1 text-xs text-fault">{erro}</div>;
+  const u = c.ultima_coleta;
+  const erro = u && !u.ok ? u.erro : null;
+  return (
+    <>
+      {erro && <div className="mt-1 text-xs text-fault">{erro}</div>}
+      {u?.fim && <Avisos avisos={u.avisos} />}
+    </>
+  );
+}
+
+/** Avisos de uma coleta: o que ficou de fora e por quê, sem caminho do disco. */
+function Avisos({ avisos }: { avisos: string[] | undefined }) {
+  if (!avisos?.length) return null;
+  return (
+    <details className="mt-1 text-xs">
+      <summary className="text-warn cursor-pointer">{avisos.length === 1 ? "1 aviso" : `${avisos.length} avisos`} na coleta</summary>
+      <ul className="mt-1 grid gap-1 pl-4" style={{ listStyle: "disc" }}>
+        {avisos.map((a, i) => (
+          <li key={i} className="break-words">
+            {a}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
 }
 
 function Resultado({ r }: { r: Collection }) {
@@ -175,6 +199,7 @@ function Historico({ connectionId, compacto = false }: { connectionId: string; c
               {r.novos} novo(s) · {r.atualizados} atualizado(s) · {r.iguais} igual(is)
             </div>
             {r.erro && <div className="text-xs text-fault">{r.erro}</div>}
+            <Avisos avisos={r.avisos} />
           </li>
         ))}
       </ul>
@@ -201,6 +226,7 @@ function Historico({ connectionId, compacto = false }: { connectionId: string; c
               <td>
                 <Resultado r={r} />
                 {r.erro && <div className="mt-1 text-xs text-fault">{r.erro}</div>}
+                <Avisos avisos={r.avisos} />
               </td>
               <td>{r.novos}</td>
               <td>{r.atualizados}</td>

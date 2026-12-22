@@ -18,6 +18,7 @@ import fs, { type FileHandle } from "node:fs/promises";
 import path from "node:path";
 import { ACCEPT } from "../kinds";
 import { inteiroDoAmbiente } from "./ambiente";
+import { caminhoDaPastaValido, partesDoCaminho } from "./caminho-da-pasta";
 import { ConfigInvalida, ItemIgnorado, type Coletor, type ContextoDoColetor, type ItemColetado, type ListaDoColetor } from "./types";
 
 export interface ConfigPasta {
@@ -39,18 +40,15 @@ export const TIPOS_DA_PASTA = ACCEPT.split(",").map((e) => e.slice(1));
 export const FALTA_RAIZ =
   "Falta COLETOR_PASTA_RAIZ no web/.env. O coletor pasta só lê dentro da pasta que quem administra o servidor liberar ali.";
 
-/** Segmento proibido no caminho: oculto (começa com ".", o que inclui "." e "..") ou com caractere inválido. */
-const SEGMENTO_RUIM = /^\.|[\0\\:*?"<>|]/;
-
 export function validarConfigPasta(raw: unknown): ConfigPasta {
   const c = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const problems: string[] = [];
   // Obrigatório: config vazia não vira "a raiz inteira" sem querer. A raiz inteira é pedida com ".".
   const bruto = typeof c.caminho === "string" ? c.caminho.trim() : "";
-  const partes = bruto === "." ? [] : bruto.split("/").filter(Boolean);
+  const partes = partesDoCaminho(bruto);
   if (!bruto) {
     problems.push('config.caminho: obrigatório (a pasta dentro da raiz liberada, ou "." para a raiz inteira)');
-  } else if (bruto.startsWith("/") || bruto.length > 300 || partes.some((p) => SEGMENTO_RUIM.test(p))) {
+  } else if (!caminhoDaPastaValido(bruto)) {
     problems.push(
       'config.caminho: caminho dentro da raiz liberada, com "/" entre as pastas (sem "..", sem pasta oculta, sem começar com "/")',
     );

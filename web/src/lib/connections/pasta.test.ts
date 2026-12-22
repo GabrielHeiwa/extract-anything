@@ -14,6 +14,7 @@ import {
   validarConfigPasta,
 } from "./pasta";
 import { ConfigInvalida, ItemIgnorado } from "./types";
+import { caminhoDaPastaValido } from "./caminho-da-pasta";
 
 // Pastas e arquivos fictícios, criados numa pasta temporária.
 function raizFalsa(arquivos: Record<string, string>) {
@@ -46,6 +47,22 @@ test("validarConfig: recusa o que sai da raiz liberada", () => {
     assert.throws(() => validarConfigPasta({ caminho }), ConfigInvalida, caminho);
   }
   assert.throws(() => validarConfigPasta({ caminho: "atas", subpastas: "sim" }), ConfigInvalida);
+});
+
+test("a tela confere o caminho com a mesma regra do servidor", () => {
+  const casos = ["atas", " atas/2026 ", "atas//2026/", ".", "contratos/2026", "..", "../fora", "atas/../../fora", "atas/.", "./atas",
+    "/etc", "//etc", "atas\\..\\fora", "C:/fora", "c:", "D:\\dados", "a/b\0", "a*", ".git", "visivel/.oculta", "x".repeat(301)];
+  for (const caminho of casos) {
+    let servidor = true;
+    try {
+      validarConfigPasta({ caminho });
+    } catch {
+      servidor = false;
+    }
+    assert.equal(caminhoDaPastaValido(caminho), servidor, JSON.stringify(caminho));
+  }
+  assert.equal(caminhoDaPastaValido("C:/fora"), false);
+  assert.equal(caminhoDaPastaValido("atas/2026"), true);
 });
 
 test("coleta: lê só os formatos da ingestão, sem ocultos, em ordem, com subpastas em tags", async () => {

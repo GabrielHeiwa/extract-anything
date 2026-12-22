@@ -1,6 +1,7 @@
 "use client";
 import { useId, useRef, useState } from "react";
 import { ErrorBox } from "@/components/ui";
+import { caminhoDaPastaValido } from "@/lib/connections/caminho-da-pasta";
 import { formatarEscopo, lerEscopo, type Escopo, type RegraDeEscopo } from "@/lib/connections/escopo";
 import { normalizarRepo, repoGithubValido } from "@/lib/connections/github-repo";
 
@@ -101,8 +102,8 @@ export function ConnectionForm({
   const repoLimpo = normalizarRepo(repo);
   const repoInvalido = repoLimpo !== "" && !repoGithubValido(repoLimpo);
   const caminhoLimpo = caminho.trim();
-  // Conferência rápida na tela; a regra completa (e a raiz liberada) é do servidor.
-  const caminhoInvalido = caminhoLimpo !== "" && (caminhoLimpo.startsWith("/") || caminhoLimpo.split(/[/\\]/).includes(".."));
+  // Mesma regra do servidor; a raiz liberada e os links só o servidor confere.
+  const caminhoInvalido = caminhoLimpo !== "" && !caminhoDaPastaValido(caminhoLimpo);
   const configPronta = ehPasta ? caminhoLimpo !== "" && !caminhoInvalido : repoLimpo !== "" && !repoInvalido;
   const padrao = lerEscopo(escopoPadrao, "Escopo padrão");
   const regrasLidas = regras.map((r, i) => ({ ...r, lido: lerEscopo(r.escopo, `Regra ${i + 1}`) }));
@@ -198,7 +199,7 @@ export function ConnectionForm({
               </label>
               <span id={`${uid}-caminho`} className={`text-xs ${caminhoInvalido ? "text-fault" : "muted"}`}>
                 {caminhoInvalido
-                  ? "Use um caminho dentro da pasta liberada, sem \"..\" e sem começar com \"/\"."
+                  ? "Use um caminho dentro da pasta liberada, com \"/\" entre as pastas: sem \"..\", sem pasta oculta (começando com \".\"), sem letra de disco e sem começar com \"/\"."
                   : "Caminho dentro da pasta que o servidor liberou para leitura. Use . para ela inteira."}
               </span>
             </div>
