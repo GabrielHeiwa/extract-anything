@@ -1,7 +1,15 @@
 "use client";
 import { useParams } from "next/navigation";
 import { Fragment, useState, useSyncExternalStore } from "react";
-import { ConnectionForm, agendaLabel, type ConnectionDraft, type IssueState } from "@/components/connection-form";
+import {
+  ConnectionForm,
+  SITUACOES,
+  agendaLabel,
+  type ConfigGithub,
+  type ConfigPasta,
+  type ConnectionDraft,
+  type TipoDoFormulario,
+} from "@/components/connection-form";
 import { api, useJson } from "@/components/hooks";
 import { EscopoResumo, PrecisamDeEscopo } from "@/components/precisam-de-escopo";
 import { Badge, Card, ErrorBox, formatDate, type Tone } from "@/components/ui";
@@ -22,9 +30,9 @@ interface Collection {
 
 interface ConnectionRow {
   id: string;
-  tipo: "github-issues";
+  tipo: TipoDoFormulario;
   nome: string;
-  config: { repo: string; labels: string[]; estado: IssueState };
+  config: ConfigGithub | ConfigPasta;
   agenda_min: number;
   estado: ConnectionState;
   proxima_coleta: string | null;
@@ -43,7 +51,6 @@ const ESTADO: Record<ConnectionState, [Tone, string]> = {
   erro: ["red", "erro"],
 };
 
-const ISSUES: Record<IssueState, string> = { open: "abertas", closed: "fechadas", all: "todas" };
 
 /** "há 12 min", "em 3 h"; acima de um dia, a data. */
 function quando(iso: string | null | undefined) {
@@ -84,9 +91,18 @@ function EstadoBadge({ estado }: { estado: ConnectionState }) {
 }
 
 function Origem({ c }: { c: ConnectionRow }) {
+  if ("caminho" in c.config) {
+    return (
+      <div className="muted text-xs">
+        Pasta · {c.config.caminho === "." ? "pasta liberada inteira" : c.config.caminho} · {c.config.subpastas ? "com subpastas" : "sem subpastas"}
+      </div>
+    );
+  }
+  if (!("repo" in c.config)) return <div className="muted text-xs">{c.tipo}</div>;
+  const prs = c.tipo === "github-prs";
   return (
     <div className="muted text-xs">
-      GitHub Issues · {c.config.repo} · {ISSUES[c.config.estado]}
+      {prs ? "GitHub Pull requests" : "GitHub Issues"} · {c.config.repo} · {SITUACOES[prs ? "github-prs" : "github-issues"][c.config.estado]}
       {c.config.labels.length ? ` · rótulos: ${c.config.labels.join(", ")}` : ""}
     </div>
   );
@@ -236,7 +252,8 @@ export default function ConnectionsPage() {
 
   async function salvar(draft: ConnectionDraft) {
     const nova = editing === "nova";
-    if (nova) await api(`/api/projects/${id}/connections`, "POST", { tipo: "github-issues", ...draft });
+    if (nova) await api(`/api/projects/${id}/connections`, "POST", draft);
+    // Na edição o tipo vai igual ao da fonte (a API recusa troca de tipo).
     else await api(`/api/connections/${editing}`, "PATCH", draft);
     setEditing(null);
     setError(null);
@@ -306,12 +323,13 @@ export default function ConnectionsPage() {
 
         {editing !== null && (editing === "nova" || editingRow) && (
           <div className="panel mb-4 p-4">
-            <h3 className="mb-3 font-semibold">{editing === "nova" ? "Nova fonte: GitHub Issues" : `Editar “${editingRow?.nome}”`}</h3>
+            <h3 className="mb-3 font-semibold">{editing === "nova" ? "Nova fonte" : `Editar “${editingRow?.nome}”`}</h3>
             <ConnectionForm
               key={editing}
               initial={
                 editingRow
                   ? {
+                      tipo: editingRow.tipo,
                       nome: editingRow.nome,
                       config: editingRow.config,
                       agenda_min: editingRow.agenda_min,
@@ -342,10 +360,13 @@ export default function ConnectionsPage() {
           <div className="panel flex flex-col items-start gap-3 border-dashed p-6">
             <div>
               <div className="font-semibold">Nenhuma fonte conectada</div>
-              <p className="muted text-sm">Conecte um repositório do GitHub para trazer as issues como conteúdos, sem enviar nada à mão.</p>
+              <p className="muted text-sm">
+                Conecte um repositório do GitHub ou uma pasta do servidor para trazer issues, pull requests ou arquivos como conteúdos, sem
+                enviar nada à mão.
+              </p>
             </div>
             <button className="btn btn-primary" onClick={() => setEditing("nova")}>
-              Conectar GitHub Issues
+              Conectar fonte
             </button>
           </div>
         )}
