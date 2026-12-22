@@ -1,0 +1,182 @@
+/**
+ * Envio automático das respostas aos destinos.
+ *
+ * Quando uma execução termina (ou a revisão acaba, o escopo é decidido, o mapa é conferido), `avaliar*` decide,
+ * para cada destino do projeto, se a resposta pode sair:
+ *  - conteúdo sem escopo decidido → `sem_escopo` (nunca sai sem escopo);
+ *  - versão do questionário sem mapa conferido → `aguardando_mapa`;
+ *  - destino "depois da revisão" com resposta esperando revisão → `aguardando_revisao`;
+ *  - senão → `na_fila`, e o worker envia (job `send`).
+ * Cada decisão fica registrada em destination_sends, uma linha por execução e destino.
+ * Só a execução mais recente de cada conteúdo e versão conta; versão antiga de item substituído não sai.
+ */
+import { db, newId, now, parseJson } from "../db";
+import { enqueue } from "../queue";
+import { answersForRun, getRun, getSource, getVersion, loadQuestionnaire, scopeOf } from "../repo";
+import { needsReview } from "../review";
+import type { Run, Source } from "../types";
+import { TIPOS, type TipoDeDestino } from "./catalogo";
+import { EnvioBloqueado, enviarAoGalileu, type PedidoGalileu, type ResultadoGalileu } from "./galileu";
+import { aplicarMapa, camposDaResposta, validarMapa } from "./mapa";
+import { getDestinationRow, getMapaSalvo, listDestinationRows, type DestinationRow, type EstadoDoEnvio, type SendRow } from "./repo";
+
+/** Estados que um novo fato (revisão, escopo, mapa, retomar) pode mudar. */
+const REAVALIA: EstadoDoEnvio[] = ["sem_escopo", "aguardando_mapa", "aguardando_revisao", "bloqueado"];
+
+/** Tipo da fonte no destino: de onde o registro veio. */
+export const ORIGEM = "extract-anything";
+
+function situacao(d: DestinationRow, run: Run, source: Source): { estado: EstadoDoEnvio; nota: string | null } {
+  const escopo = scopeOf(source);
+  if (source.scope_status !== "resolved" || !escopo || !Object.keys(escopo).length)
+    // A nota do escopo da fonte fala do CSV; aqui o que importa é o que destrava o envio.
+    return { estado: "sem_escopo", nota: "decida o escopo do conteúdo para ele ser enviado" };
+  if (!getMapaSalvo(d.id, run.version_id)) {
+    const v = getVersion(run.version_id);
+    return { estado: "aguardando_mapa", nota: `confira o mapa de/para da versão ${v?.version ?? "?"}` };
+  }
+  if (d.send_when === "revisado") {
+    const n = answersForRun(run.id).filter(needsReview).length;
+    if (n) return { estado: "aguardando_revisao", nota: `${n} resposta(s) esperando revisão` };
+  }
+  return { estado: "na_fila", nota: null };
+}
+
+const linha = (destinationId: string, runId: string) =>
+  db().prepare("SELECT * FROM destination_sends WHERE destination_id = ? AND run_id = ?").get(destinationId, runId) as SendRow | undefined;
+
+function marcar(id: string, estado: EstadoDoEnvio, extra: { nota?: string | null; registros?: number; ids?: string[]; enviado?: boolean } = {}) {
+  db()
+    .prepare(
+      `UPDATE destination_sends SET status = ?, note = ?, records = COALESCE(?, records), result = COALESCE(?, result),
+         sent_at = CASE WHEN ? THEN ? ELSE sent_at END, updated_at = ? WHERE id = ?`,
+    )
+    .run(estado, extra.nota ?? null, extra.registros ?? null, extra.ids ? JSON.stringify(extra.ids) : null, extra.enviado ? 1 : 0, now(), now(), id);
+}
+
+/** É a execução concluída mais recente deste conteúdo nesta versão, e o conteúdo não foi substituído? */
+function vale(run: Run) {
+  const r = db()
+    .prepare(
+      `SELECT id FROM runs WHERE source_id = ? AND version_id = ? AND status = 'done'
+         AND NOT EXISTS (SELECT 1 FROM superseded_sources ss WHERE ss.source_id = runs.source_id)
+       ORDER BY created_at DESC, rowid DESC LIMIT 1`,
+    )
+    .get(run.source_id, run.version_id) as { id: string } | undefined;
+  return r?.id === run.id;
+}
+
+/** Decide o envio de uma execução para um destino e registra. Devolve o estado, ou null se não se aplica. */
+export function avaliarEnvio(d: DestinationRow, runId: string): EstadoDoEnvio | null {
+  const run = getRun(runId);
+  const source = run && getSource(run.source_id);
+  if (d.paused || !run || !source || run.status !== "done" || run.project_id !== d.project_id || !vale(run)) return null;
+  const atual = linha(d.id, run.id);
+  if (atual && !REAVALIA.includes(atual.status)) return atual.status;
+  const { estado, nota } = situacao(d, run, source);
+  const at = now();
+  const id = atual?.id ?? newId();
+  db()
+    .prepare(
+      `INSERT INTO destination_sends (id, destination_id, run_id, source_id, status, note, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (destination_id, run_id) DO UPDATE SET status = excluded.status, note = excluded.note, updated_at = excluded.updated_at`,
+    )
+    .run(id, d.id, run.id, run.source_id, estado, nota, at, at);
+  if (estado === "na_fila") enqueue("send", { sendId: id });
+  return estado;
+}
+
+/** Execução concluída ou revisada: avalia em todos os destinos do projeto. */
+export function avaliarEnviosDaExecucao(runId: string) {
+  const run = getRun(runId);
+  if (!run) return;
+  for (const d of listDestinationRows(run.project_id)) avaliarEnvio(d, run.id);
+}
+
+/** Escopo decidido: avalia a última execução do conteúdo em cada versão. */
+export function avaliarEnviosDoConteudo(sourceId: string) {
+  const runs = db()
+    .prepare("SELECT DISTINCT version_id FROM runs WHERE source_id = ? AND status = 'done'")
+    .all(sourceId) as { version_id: string }[];
+  for (const { version_id } of runs) {
+    const r = db()
+      .prepare("SELECT id FROM runs WHERE source_id = ? AND version_id = ? AND status = 'done' ORDER BY created_at DESC, rowid DESC LIMIT 1")
+      .get(sourceId, version_id) as { id: string };
+    avaliarEnviosDaExecucao(r.id);
+  }
+}
+
+/**
+ * Mapa conferido, destino retomado ou mudança de "quando enviar": avalia as respostas prontas de toda versão com
+ * mapa conferido. Ao conferir o mapa de uma versão, as respostas que já existiam nela também entram na fila.
+ */
+export function avaliarEnviosDoDestino(destinationId: string) {
+  const d = getDestinationRow(destinationId);
+  if (!d) return;
+  const runs = db()
+    .prepare(
+      `SELECT r.id FROM runs r JOIN destination_maps m ON m.version_id = r.version_id AND m.destination_id = ?
+       WHERE r.project_id = ? AND r.status = 'done'`,
+    )
+    .all(d.id, d.project_id) as { id: string }[];
+  for (const r of runs) avaliarEnvio(d, r.id);
+}
+
+/** Envio com erro: volta para a fila. */
+export function tentarDeNovo(destinationId: string, sendId: string): boolean {
+  const s = db().prepare("SELECT * FROM destination_sends WHERE id = ? AND destination_id = ?").get(sendId, destinationId) as SendRow | undefined;
+  if (!s || s.status !== "erro") return false;
+  marcar(s.id, "na_fila");
+  enqueue("send", { sendId: s.id });
+  return true;
+}
+
+export type Enviadores = Record<TipoDeDestino, (p: PedidoGalileu) => Promise<ResultadoGalileu>>;
+
+const ENVIADORES: Enviadores = { galileu: (p) => enviarAoGalileu(p) };
+
+/** Job `send`: confere de novo, monta os registros pelo mapa e grava no destino. */
+export async function executarEnvio(sendId: string, enviadores: Enviadores = ENVIADORES) {
+  const s = db().prepare("SELECT * FROM destination_sends WHERE id = ?").get(sendId) as SendRow | undefined;
+  if (!s || (s.status !== "na_fila" && s.status !== "erro")) return;
+  const d = getDestinationRow(s.destination_id);
+  const run = getRun(s.run_id);
+  const source = getSource(s.source_id);
+  if (!d || !run || !source) return;
+  if (d.paused) return marcar(s.id, "bloqueado", { nota: "destino pausado: retome para enviar" });
+  const { estado, nota } = situacao(d, run, source);
+  if (estado !== "na_fila") return marcar(s.id, estado, { nota });
+
+  const campos = camposDaResposta(loadQuestionnaire(getVersion(run.version_id)!));
+  const mapa = getMapaSalvo(d.id, run.version_id)!.mapa;
+  // A API só salva mapa válido; confere de novo porque o banco local pode ter sido mexido por fora.
+  const resposta = Object.fromEntries(
+    answersForRun(run.id)
+      .filter((a) => a.status === "answered")
+      .map((a) => [a.question_key, parseJson<unknown>(a.value, null)]),
+  );
+  let registros: ReturnType<typeof aplicarMapa>;
+  try {
+    const problemas = validarMapa(TIPOS[d.type].campos, campos, mapa);
+    if (problemas.length) return marcar(s.id, "bloqueado", { nota: `mapa salvo inválido, confira e salve de novo: ${problemas[0]}` });
+    registros = aplicarMapa(TIPOS[d.type].campos, campos, mapa, resposta);
+  } catch {
+    // Formato quebrado ({}, itens nulos, item sem origens): a conferência nem consegue ler o mapa.
+    return marcar(s.id, "bloqueado", { nota: "mapa salvo inválido, confira e salve de novo: formato do mapa quebrado" });
+  }
+  try {
+    const r = await enviadores[d.type]({
+      registros,
+      escopo: scopeOf(source)!,
+      fonte: { id: source.id, nome: source.name, origem: source.origin, tipo: ORIGEM },
+    });
+    const partes = [registros.length ? `${r.ids.length} registro(s) gravado(s)` : "nenhum registro na resposta"];
+    if (r.trocas) partes.push(`${r.trocas} nome(s) trocado(s)`);
+    marcar(s.id, "enviado", { nota: partes.join("; "), registros: registros.length, ids: r.ids, enviado: true });
+  } catch (err) {
+    if (err instanceof EnvioBloqueado) return marcar(s.id, "bloqueado", { nota: err.message, registros: registros.length });
+    marcar(s.id, "erro", { nota: (err as Error).message, registros: registros.length });
+    throw err;
+  }
+}

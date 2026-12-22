@@ -255,6 +255,22 @@ Firmes no contorno, discretos no preenchimento.
   Inativa: grafite apagado, sem sublinhado.
 - **Cabeçalho global:** logotipo em texto ("extract·anything", com o ponto em índigo) e indicador de saúde à
   direita. Quando faltar espaço, o indicador passa para a linha de baixo. As abas rolam só na horizontal.
+- **Ordem das abas:** Conteúdos, Questionário, Dashboard, Fontes conectadas, Destinos.
+
+### Destinos (mapa de/para e envios)
+Três cartões empilhados: a lista de destinos, o mapa de/para do destino escolhido e o registro de envios.
+- **Lista:** o destino escolhido é um botão com contorno índigo (`aria-pressed`), seguido de um badge de estado
+  (verde “ativo”, âmbar “mapa a conferir”, cinza “pausado”) e de uma linha de 12px com tipo e contagem de envios.
+  “Quando enviar”, Pausar e Excluir ficam à direita no computador e embaixo no celular.
+- **Mapa:** grade de quatro colunas (Campo do destino, Vem da resposta, Valor fixo, Situação). No celular cada
+  campo vira um bloco com o badge de situação ao lado do título (sem quebrar linha) e rótulos visíveis nos campos.
+  Situação: cinza para o que veio do mapa conferido, do mesmo nome ou de sinônimo; âmbar para nome parecido e
+  para campo obrigatório sem par; azul para “escolhido por você”. Campo protegido (sigilo, domínio) mostra
+  “Nunca da resposta” em texto secundário, não um seletor. Problemas aparecem numa lista “Antes de salvar:”
+  acima da ação primária, que fica desativada enquanto houver problema.
+- **Envios:** tabela no computador e lista no celular. Estado em badge: azul “na fila”, verde “enviado”,
+  âmbar para o que espera alguém (sem escopo, esperando o mapa, esperando revisão), vermelho para bloqueado e
+  erro. O detalhe diz o que destrava o envio; só o erro oferece “Tentar de novo”.
 
 ### Escopo em Fontes conectadas
 As regras ficam junto da edição da fonte, com o padrão acima dos pares de rótulo e escopo.
