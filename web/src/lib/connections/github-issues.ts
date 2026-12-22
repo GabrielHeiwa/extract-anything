@@ -90,7 +90,7 @@ function proximaPagina(link: string | null, base: string): string | null {
   return null;
 }
 
-async function paginas<T>(ctx: ContextoDoColetor, token: string, caminho: string, limite = Infinity): Promise<T[]> {
+export async function paginas<T>(ctx: ContextoDoColetor, token: string, caminho: string, limite = Infinity): Promise<T[]> {
   const out: T[] = [];
   const base = baseDaApi(ctx.env);
   let url: string | null = `${base}${caminho}`;
@@ -113,13 +113,15 @@ async function paginas<T>(ctx: ContextoDoColetor, token: string, caminho: string
       } catch {}
       throw new Error(mensagemDeErro(res.status, rotulo, detalhe));
     }
-    out.push(...((await res.json()) as T[]));
+    // Rota de um item só (ex.: um pull request) devolve um objeto: vira uma lista de um.
+    const corpo = (await res.json()) as T[] | T;
+    out.push(...(Array.isArray(corpo) ? corpo : [corpo]));
     url = proximaPagina(res.headers.get("link"), base);
   }
   return out.slice(0, limite);
 }
 
-const nomeDaLabel = (l: GhLabel | string) => (typeof l === "string" ? l : l.name);
+export const nomeDaLabel = (l: GhLabel | string) => (typeof l === "string" ? l : l.name);
 
 /** Markdown determinístico da issue: o mesmo conteúdo sempre gera o mesmo hash (base da idempotência). */
 export function issueEmMarkdown(repo: string, issue: GhIssue, comentarios: GhComment[]): string {

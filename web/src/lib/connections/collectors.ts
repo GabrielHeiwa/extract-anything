@@ -1,11 +1,13 @@
 /** Registro dos coletores por tipo. Um coletor novo entra aqui e passa a valer na API e na agenda. */
 import { coletorGithubIssues } from "./github-issues";
+import { coletorGithubPrs } from "./github-prs";
 import { ConfigInvalida, type Coletor, type TipoDeConexao } from "./types";
 
 export type Coletores = Partial<Record<TipoDeConexao, Coletor<unknown>>>;
 
 export const COLETORES: Coletores = {
   "github-issues": coletorGithubIssues as Coletor<unknown>,
+  "github-prs": coletorGithubPrs as Coletor<unknown>,
 };
 
 export function coletorDe(tipo: string, coletores: Coletores = COLETORES): Coletor<unknown> {
