@@ -16,6 +16,8 @@ export interface GithubFalso {
   prs: Record<number, PrFalso>;
   /** Força uma resposta de erro em todas as chamadas. */
   erro?: { status: number; message: string };
+  /** Força uma resposta de erro só no caminho dado (por exemplo, "/repos/dono/repo/pulls/4"). */
+  erroEm?: Record<string, { status: number; message: string }>;
   porPagina?: number;
   chamadas: { url: string; headers: Record<string, string> }[];
   fetch: typeof fetch;
@@ -82,6 +84,8 @@ export function githubFalso(
       const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
         new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
       if (gh.erro) return json({ message: gh.erro.message }, gh.erro.status);
+      const erroAqui = gh.erroEm?.[url.pathname];
+      if (erroAqui) return json({ message: erroAqui.message }, erroAqui.status);
 
       const comments = url.pathname.match(/^\/repos\/[^/]+\/[^/]+\/issues\/(\d+)\/comments$/);
       if (comments) return json(gh.comentarios[Number(comments[1])] ?? []);
