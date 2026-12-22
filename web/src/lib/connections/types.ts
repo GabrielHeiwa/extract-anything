@@ -42,6 +42,8 @@ export interface ConnectionRunRow {
   updated_count: number;
   same_count: number;
   error: string | null;
+  /** JSON [texto] ou null: avisos da coleta (item pulado, teto atingido). */
+  warnings: string | null;
 }
 
 export interface ConnectionItemRow {
@@ -98,6 +100,11 @@ export interface ListaDoColetor {
    * deixaria o cursor parado e a coleta presa nela para sempre.
    */
   cursor: string | null;
+  /**
+   * O que a coleta pulou e seguiu (ex.: um item com defeito, o teto da coleta atingido). Não vira erro: a fonte
+   * continua ativa e os outros itens entram; o texto aparece na coleta, para alguém olhar.
+   */
+  avisos?: string[];
 }
 
 export class ConfigInvalida extends Error {
@@ -119,6 +126,8 @@ export interface Coleta {
   atualizados: number;
   iguais: number;
   erro: string | null;
+  /** O que a coleta pulou e seguiu (vazio = nada). */
+  avisos: string[];
 }
 
 export interface Conexao {

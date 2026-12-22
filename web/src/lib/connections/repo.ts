@@ -301,13 +301,35 @@ export function startRun(connectionId: string, at: string) {
   return id;
 }
 
-export function finishRun(id: string, counts: { novos: number; atualizados: number; iguais: number }, error: string | null) {
+/** Avisos guardados por coleta: acima disso, o último diz quantos ficaram de fora. */
+export const MAX_AVISOS = 20;
+
+export function finishRun(
+  id: string,
+  counts: { novos: number; atualizados: number; iguais: number },
+  error: string | null,
+  avisos: string[] = [],
+) {
+  const guardados =
+    avisos.length > MAX_AVISOS
+      ? [...avisos.slice(0, MAX_AVISOS - 1), `… e mais ${avisos.length - MAX_AVISOS + 1} aviso(s)`]
+      : avisos;
   db()
     .prepare(
-      `UPDATE connection_runs SET status = ?, finished_at = ?, new_count = ?, updated_count = ?, same_count = ?, error = ?
+      `UPDATE connection_runs SET status = ?, finished_at = ?, new_count = ?, updated_count = ?, same_count = ?, error = ?,
+         warnings = ?
        WHERE id = ?`,
     )
-    .run(error ? "error" : "done", now(), counts.novos, counts.atualizados, counts.iguais, error, id);
+    .run(
+      error ? "error" : "done",
+      now(),
+      counts.novos,
+      counts.atualizados,
+      counts.iguais,
+      error,
+      guardados.length ? JSON.stringify(guardados) : null,
+      id,
+    );
 }
 
 export function listRuns(connectionId: string, limit = 20) {
@@ -385,6 +407,7 @@ export function toColeta(r: ConnectionRunRow): Coleta {
     atualizados: r.updated_count,
     iguais: r.same_count,
     erro: r.error,
+    avisos: parseJson<string[]>(r.warnings, []),
   };
 }
 

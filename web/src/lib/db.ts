@@ -134,7 +134,8 @@ CREATE TABLE IF NOT EXISTS connection_runs (
   new_count INTEGER NOT NULL DEFAULT 0,
   updated_count INTEGER NOT NULL DEFAULT 0,
   same_count INTEGER NOT NULL DEFAULT 0,
-  error TEXT
+  error TEXT,
+  warnings TEXT                    -- JSON [texto]: o que a coleta pulou e seguiu (não é erro)
 );
 CREATE INDEX IF NOT EXISTS idx_connection_runs ON connection_runs(connection_id, started_at);
 
@@ -219,6 +220,7 @@ const COLUNAS_NOVAS: [tabela: string, coluna: string, ddl: string][] = [
   ["sources", "scope_note", "TEXT"],
   ["connections", "scope_default", "TEXT NOT NULL DEFAULT '{}'"],
   ["connections", "scope_rules", "TEXT NOT NULL DEFAULT '[]'"],
+  ["connection_runs", "warnings", "TEXT"],
 ];
 
 function migrate(conn: Database.Database) {
