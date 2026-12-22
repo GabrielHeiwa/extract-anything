@@ -14,15 +14,19 @@
  *    coluna "Escopo", e vem do conteúdo (decidido em código antes da extração), nunca da resposta.
  *  - Sigilo fora da lista (publico, kaisen, dominio, privado ou secreto), inclusive escrito de outro jeito
  *    ("Publico", "público"), bloqueia, como no Galileu: na dúvida, não sai.
+ *  - Escopo com cliente nunca é público, como no Galileu: `sigilo=publico` junto com `cliente=...` bloqueia, e
+ *    nenhum nome de cliente chega a um arquivo público (coluna Escopo, nome do arquivo ou link de download).
  *  - Com sigilo `publico`, toda célula das colunas do modelo passa pelo filtro de nomes (nomes.ts), com a mesma
  *    lista do Galileu (`GALILEU_NOMES_PROIBIDOS_FILE`), antes do corte de 2.000 caracteres. Sem lista, o arquivo
  *    público não sai. A coluna "Escopo" sai como está (ela é decidida em código).
+ *  - Célula que começaria uma fórmula na planilha ("=", "+", "-", "@", tab, CR) sai neutralizada (formula.ts).
  *
  * Módulo puro (sem banco): o envio, a montagem do arquivo e os testes usam as mesmas regras.
  */
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { formatarEscopo, type Escopo } from "../connections/escopo";
+import { neutralizarFormula } from "../formula";
 import type { CampoDoDestino } from "./mapa";
 import { EnvioBloqueado, type PedidoGalileu } from "./galileu";
 import { filtrarNomes, lerListaDeNomes, type NomeProibido } from "./nomes";
@@ -40,23 +44,24 @@ export const LIMITE_DO_FILTRO = MAX_CELULA * 10;
 /** Os mesmos níveis de sigilo do Galileu (galileu.ts), escritos só assim. */
 export const SIGILOS = ["publico", "kaisen", "dominio", "privado", "secreto"] as const;
 
-/** Sigilo que pede o filtro de nomes em todas as células. */
-export const ehPublico = (escopo: Escopo) => escopo.sigilo === "publico";
+/** Sigilo que pede o filtro de nomes em todas as células. Escopo com cliente nunca é público. */
+export const ehPublico = (escopo: Escopo) => escopo.sigilo === "publico" && escopo.cliente === undefined;
 
 /** Por que um conteúdo com este escopo não entra no arquivo, ou null. */
 export function problemaDoEscopo(escopo: Escopo): string | null {
   if (!formatarEscopo(escopo)) return "conteúdo sem escopo não entra no arquivo";
-  const { sigilo } = escopo;
+  const { sigilo, cliente } = escopo;
   if (sigilo !== undefined && !(SIGILOS as readonly string[]).includes(sigilo))
     return `sigilo "${sigilo}" não existe (use publico, kaisen, dominio, privado ou secreto): na dúvida, o arquivo não sai`;
+  if (sigilo === "publico" && cliente !== undefined)
+    return "escopo com cliente nunca é público, como no Galileu: tire o cliente ou troque o sigilo, e o arquivo sai";
   return null;
 }
 
 /**
  * O escopo como ele aparece fora do extract-anything: na coluna "Escopo", no nome do arquivo, no cartão e na
- * nota do envio. Hoje é o escopo inteiro ("cliente=acme, projeto=demo").
- * Decisão pendente (heiwa): o que um arquivo público mostra quando o escopo tem cliente. Este é o único ponto
- * a mudar.
+ * nota do envio. É o escopo inteiro ("cliente=acme, projeto=demo"): um arquivo público nunca tem cliente
+ * (problemaDoEscopo), então nenhum nome de cliente sai num arquivo público.
  */
 export const rotuloDoEscopo = (escopo: Escopo) => formatarEscopo(escopo);
 
@@ -154,11 +159,10 @@ export function montarPlanilha(campos: CampoDoDestino[], registros: Record<strin
 }
 
 /**
- * Valor de uma célula como ele sai no CSV e no JSON. Hoje sai como está.
- * Decisão pendente (heiwa): neutralizar fórmulas ("=", "+", "-", "@" no começo) para quem abrir o CSV numa
- * planilha. Este é o único ponto a mudar.
+ * Valor de uma célula como ele sai no CSV e no JSON: fórmula neutralizada (formula.ts) e, se o apóstrofo passar
+ * do limite do Booster, cortado de novo.
  */
-const valorDeSaida = (v: string) => v;
+const valorDeSaida = (v: string) => cortar(neutralizarFormula(v));
 
 const celulaCsv = (bruto: string) => {
   const v = valorDeSaida(bruto);

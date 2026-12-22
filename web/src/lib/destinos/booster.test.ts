@@ -6,6 +6,7 @@ import { test } from "node:test";
 import {
   celula,
   csvDoBooster,
+  ehPublico,
   enviarAoBooster,
   jsonDoBooster,
   lerNomesDoBooster,
@@ -520,4 +521,52 @@ test("dataset: mapa que não fecha mais com a versão tira o conteúdo, e mais d
   assert.deepEqual(depois.grupos, []);
   assert.equal(depois.fora, 1);
   assert.equal((await baixar(d.id, "?escopo=cliente%3Dacme")).status, 404);
+});
+
+test("escopo com cliente nunca é público, como no Galileu: cliente=acme com sigilo publico bloqueia", async () => {
+  const escopo = { cliente: "acme", sigilo: "publico" };
+  assert.match(problemaDoEscopo(escopo)!, /escopo com cliente nunca é público/);
+  assert.equal(ehPublico(escopo), false);
+  assert.equal(ehPublico({ projeto: "demo", sigilo: "publico" }), true);
+  assert.equal(problemaDoEscopo({ cliente: "acme", sigilo: "kaisen" }), null);
+  const pedido = { registros: [VENDA_1[0]], escopo, fonte: { id: "f1", nome: "v.txt", origem: "v.txt", tipo: "extract-anything" } };
+  await assert.rejects(enviarAoBooster(pedido, campos("booster-vendas"), comLista), (e) => e instanceof EnvioBloqueado && /cliente nunca é público/.test(e.message));
+});
+
+test("dataset: cliente=acme com sigilo publico não vira arquivo público (envio bloqueado; escopo mudado depois, 409)", async () => {
+  const { p, versao, d, avaliar } = await destinoDeVendas();
+  conteudo(p.id, versao.id, "acme-publico.txt", { cliente: "acme", sigilo: "publico" }, [VENDA_1[0]]);
+  const certo = conteudo(p.id, versao.id, "demo-publico.txt", { projeto: "demo", sigilo: "publico" }, [VENDA_1[1]]);
+  avaliar();
+  await enviarTudo(d.id);
+  const estados = Object.fromEntries(dest.listSends(d.id).map((e) => [e.conteudo, e.estado]));
+  assert.deepEqual(estados, { "acme-publico.txt": "bloqueado", "demo-publico.txt": "enviado" });
+  const resumo = await (await baixar(d.id)).json();
+  assert.deepEqual(resumo.grupos.map((g: { escopo: string }) => g.escopo), ["projeto=demo, sigilo=publico"]);
+  assert.doesNotMatch(JSON.stringify(resumo), /acme/);
+
+  // Cliente posto no escopo depois do envio: o arquivo não sai e o grupo deixa de ser público.
+  db().prepare("UPDATE sources SET scope = ? WHERE id = ?").run(JSON.stringify({ cliente: "acme", projeto: "demo", sigilo: "publico" }), certo.fonte.id);
+  const depois = await (await baixar(d.id)).json();
+  assert.equal(depois.grupos[0].publico, false);
+  assert.match(depois.grupos[0].bloqueio, /cliente nunca é público/);
+  const r = await baixar(d.id, `?escopo=${encodeURIComponent("cliente=acme, projeto=demo, sigilo=publico")}&formato=csv`);
+  assert.equal(r.status, 409);
+  assert.equal(r.headers.get("content-disposition"), null);
+});
+
+test("fórmulas: célula que começa com = + - @ sai neutralizada no CSV e no JSON; número negativo não", () => {
+  const registro = { vendedor: '=HYPERLINK("http://exemplo.invalid";"clique")', cliente: "+55 11 0000", produto: "-1+1", regiao: "@SUM(1)", quantidade: -3, valor: -12.5 };
+  const p = montarPlanilha(campos("booster-vendas"), [registro], { cliente: "acme" });
+  const csv = csvDoBooster(p);
+  assert.equal(csv.split("\r\n")[1], `"'=HYPERLINK(""http://exemplo.invalid"";""clique"")";;'+55 11 0000;'-1+1;'@SUM(1);-3;-12,5;cliente=acme`);
+  const json = JSON.parse(jsonDoBooster(p)).registros[0];
+  assert.equal(json.Vendedor, `'=HYPERLINK("http://exemplo.invalid";"clique")`);
+  assert.equal(json.Região, "'@SUM(1)");
+  assert.equal(json.Valor, "-12,5");
+  // O apóstrofo não passa do limite de 2.000 caracteres do Booster.
+  const longa = montarPlanilha(campos("booster-vendas"), [{ produto: `=${"x".repeat(3000)}` }], { cliente: "acme" });
+  const produto = JSON.parse(jsonDoBooster(longa)).registros[0].Produto as string;
+  assert.equal(produto.length, MAX_CELULA);
+  assert.ok(produto.startsWith("'="));
 });
