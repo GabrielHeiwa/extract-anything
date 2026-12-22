@@ -288,7 +288,7 @@ test("título da fonte que é um endereço: mesmo corte da url; com nome, vai s�
   const fonteCom = (endereco: string, sigilo?: string) =>
     montarCartoes({ ...pedido, escopo: sigilo ? { sigilo } : { cliente: "acme" }, fonte: { ...pedido.fonte, nome: endereco, origem: endereco } }, lista).fonte;
   // Nível cliente: sem token, sem usuário e senha.
-  const comToken = fonteCom("https://exemplo.test/docs/ata?token=valor-ficticio-123&quem=visitante");
+  const comToken = fonteCom("https://exemplo.test/docs/ata?token=abc&quem=visitante");
   assert.equal(comToken.titulo, "https://exemplo.test/docs/ata");
   assert.equal(comToken.url, "https://exemplo.test/docs/ata");
   const comSenha = fonteCom("https://usuario:senha-ficticia@exemplo.test/docs/ata");
@@ -337,4 +337,40 @@ test("endereço no publico: % solto, codificação dupla e qualquer separador n�
   // Sem nome e legível: vai. Um "%" solto sem nada codificado não esconde nada.
   assert.equal(urlNoPublico("https://exemplo.test/desconto%20de%20natal"), "https://exemplo.test/desconto%20de%20natal");
   assert.equal(urlNoPublico("https://exemplo.test/desconto-100%/x"), "https://exemplo.test/desconto-100%/x");
+});
+
+test("site com acento (punycode): o nome é conferido na forma legível, no título, na url e na referência", () => {
+  const lista = lerListaDeNomes("Fulano Demo\nAcme Demonstração => (cliente)");
+  const fonteCom = (endereco: string, sigilo?: string) =>
+    montarCartoes({ ...pedido, escopo: sigilo ? { sigilo } : { cliente: "acme" }, fonte: { ...pedido.fonte, nome: endereco, origem: endereco } }, lista).fonte;
+  for (const endereco of ["https://acme-demonstração.exemplo.test/x", "https://xn--acme-demonstrao-xkb1e.exemplo.test/x", "https://XN--ACME-DEMONSTRAO-XKB1E.exemplo.test/x"]) {
+    for (const sigilo of [undefined, "publico"]) assert.equal(fonteCom(endereco, sigilo).titulo, "página web", `${endereco} ${sigilo}`);
+    const publico = fonteCom(endereco, "publico");
+    assert.equal(publico.url, null, endereco);
+    assert.equal(publico.referencia, "extract-anything:src-1", endereco);
+    assert.doesNotMatch(JSON.stringify(publico), /acme|xn--/i, endereco);
+  }
+  // Site com acento sem nome da lista continua indo.
+  assert.equal(fonteCom("https://café.exemplo.test/x", "publico").url, "https://xn--caf-dma.exemplo.test/x");
+});
+
+test("endereço: HTTPS em maiúsculas, conferência no endereço limpo e no original, 4 vezes codificado", () => {
+  const lista = lerListaDeNomes("Fulano Demo");
+  const fonteCom = (endereco: string, sigilo?: string) =>
+    montarCartoes({ ...pedido, escopo: sigilo ? { sigilo } : { cliente: "acme" }, fonte: { ...pedido.fonte, nome: endereco, origem: endereco } }, lista).fonte;
+  // Esquema em maiúsculas também é endereço: título e url cortados.
+  const maiusculo = fonteCom("HTTPS://exemplo.test/x?token=abc");
+  assert.equal(maiusculo.titulo, "https://exemplo.test/x");
+  assert.equal(maiusculo.url, "https://exemplo.test/x");
+  // Só o endereço limpo mostra o nome ("../" resolvido junta as duas palavras).
+  const soLimpo = fonteCom("https://exemplo.test/fulano/x/../demo", "publico");
+  assert.equal(soLimpo.url, null);
+  assert.equal(soLimpo.titulo, "exemplo.test");
+  // Só o original mostra o nome (usuário no endereço, que o corte tira): na dúvida, não vai.
+  const soOriginal = fonteCom("https://fulano-demo@exemplo.test/x", "publico");
+  assert.equal(soOriginal.url, null);
+  assert.equal(soOriginal.titulo, "exemplo.test");
+  // Codificado 4 vezes: depois de 3 decodificações ainda sobra %XX, então não dá para conferir e não vai.
+  assert.equal(fonteCom("https://exemplo.test/Fulano%25252520Demo", "publico").url, null);
+  assert.equal(fonteCom("https://exemplo.test/outro%25252520texto", "publico").url, null);
 });

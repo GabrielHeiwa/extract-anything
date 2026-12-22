@@ -10,13 +10,16 @@
  *    `galileu.registrar` (o cartão, ligado à fonte). Tudo numa transação: ou entram todos os cartões, ou nenhum.
  *  - O sigilo vem do escopo do conteúdo, decidido em código antes da extração, nunca da resposta do modelo.
  *  - Título, resumo público e título da fonte passam pelo filtro de nomes (nomes.ts). Com sigilo `publico`,
- *    todo texto enviado passa (conteúdo, tecnologias e o endereço da fonte). Sem lista de nomes, nada sai. *  - O endereço da fonte vai sem usuário e senha e sem o que vem depois de "?" ou "#" (pode ter token ou nome).
+ *    todo texto enviado passa (conteúdo, tecnologias e o endereço da fonte). Sem lista de nomes, nada sai.
+ *  - O endereço da fonte vai sem usuário e senha e sem o que vem depois de "?" ou "#" (pode ter token ou nome).
  *    Vale também para o título da fonte quando ele é um endereço (página sem título, link direto de arquivo).
- *    Endereço que não dá para ler ou decodificar não vai (na dúvida, não manda).
+ *    Endereço que não dá para ler ou decodificar não vai (na dúvida, não manda). Site com acento, guardado na
+ *    forma "xn--" (punycode), é lido na forma legível antes de conferir os nomes.
  *  - Quando o corte tirou algo que separa uma página de outra (consulta, usuário, rota depois de "#/" ou "#!"),
  *    a referência da fonte é `extract-anything:<id>`, para páginas diferentes não virarem uma fonte só.
  */
 import fs from "node:fs";
+import { domainToUnicode } from "node:url";
 import type { Escopo } from "../connections/escopo";
 import { TIPOS_DE_CARTAO } from "./catalogo";
 import { filtrarNomes, lerListaDeNomes, type NomeProibido } from "./nomes";
@@ -134,6 +137,8 @@ function textosDoEndereco(endereco: string): string[] | null {
     }
   }
   if (/%[0-9a-f]{2}/i.test(texto)) return null;
+  // Site com acento vem como "xn--..." (punycode): sem isto, "acme-demonstração" vira "xn--acme-demonstrao-xkb1e".
+  texto = texto.replace(/xn--[a-z0-9-]+/gi, (p) => domainToUnicode(p) || p);
   return [texto.replace(/[-_.+/]+/g, " "), texto.replace(/[^\p{L}\p{N}]+/gu, " ")];
 }
 

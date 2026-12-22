@@ -104,11 +104,13 @@ export function filtrarNomes(texto: string, lista: NomeProibido[]): { texto: str
       // Fim de palavra: o vizinho não é letra, ou um invisível separa (ex.: "por\u200BFulano").
       const inteira = (!LETRA.test(b.texto[de - 1] ?? "") || b.quebra[de]) && (!LETRA.test(b.texto[ate] ?? "") || b.quebra[ate]);
       if (inteira) {
+        const fim = b.pos[de] + troca.length;
         atual = atual.slice(0, b.pos[de]) + troca + atual.slice(b.pos[ate]);
         trocas++;
-        // O texto antes da troca não mudou: a busca segue logo depois dela (a troca pode conter o nome).
+        // A busca segue logo depois da troca, medida no texto original: a troca pode conter o nome, e o tamanho
+        // dela no texto comparável muda quando encosta num espaço, num acento solto ou num invisível.
         b = base(atual);
-        de = b.texto.indexOf(alvo, de + Math.max(1, base(troca).texto.length));
+        de = b.texto.indexOf(alvo, b.pos.findIndex((p) => p >= fim));
       } else de = b.texto.indexOf(alvo, de + 1);
     }
   }
