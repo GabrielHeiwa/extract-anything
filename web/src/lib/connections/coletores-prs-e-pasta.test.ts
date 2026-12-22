@@ -281,6 +281,21 @@ test("pasta: arquivo sem permissão vira aviso sem o caminho do disco, e os segu
   assert.deepEqual(contagem(await coletar(connectionId, { env: envPasta })), { novos: 1, atualizados: 0, iguais: 2, erro: null });
 });
 
+test("pasta: vídeo é pulado com aviso guardado na coleta, e a ata entra", async () => {
+  const { env: envPasta } = raizFalsa({ "atas/a.md": "# A", "atas/gravacao.mp4": "vídeo-falso", "atas/b.pdf": "%PDF-falso" });
+  const { projectId, connectionId } = fonteDePasta("atas", { escopo_padrao: { projeto: "demo" } });
+  const r = await coletar(connectionId, { env: envPasta });
+  assert.deepEqual(contagem(r), { novos: 2, atualizados: 0, iguais: 0, erro: null });
+  const aviso = "Arquivo gravacao.mp4 pulado: vídeo não é lido pela pasta (só textos e documentos).";
+  assert.deepEqual(r!.avisos, [aviso]);
+  assert.deepEqual(conns.toConexao(conns.getConnectionRow(connectionId)!).ultima_coleta!.avisos, [aviso]);
+  assert.deepEqual(repo.listSources(projectId).map((s) => s.name).sort(), ["a.md", "b.pdf"]);
+  // Na próxima coleta o vídeo segue de fora e o aviso volta.
+  const deNovo = await coletar(connectionId, { env: envPasta });
+  assert.deepEqual(contagem(deNovo), { novos: 0, atualizados: 0, iguais: 2, erro: null });
+  assert.deepEqual(deNovo!.avisos, [aviso]);
+});
+
 test("pasta: lê em pedaços e não abre de novo o arquivo que não mudou", async () => {
   const grande = Buffer.alloc(PEDACO * 2 + 123);
   for (let i = 0; i < grande.length; i++) grande[i] = 32 + (i % 90);
@@ -382,8 +397,10 @@ test("filtro de nomes, sigilo público: conteúdo da pasta sai sem nome no títu
   assert.ok(!JSON.stringify({ cartoes, f }).includes("Fulano"));
 });
 
+// Pull request não sai com sigilo=publico (a fonte recusa e o envio bloqueia, ver github-prs-sigilo.test.ts).
+// Este teste confere a segunda barreira: se um pedido público com pull request chegasse ao filtro, nada de nome sairia.
 test("filtro de nomes, sigilo público: pull request sai sem nome no título; endereço com nome não vai", async () => {
-  const { projectId, connectionId } = fonteDePrs({ escopo_padrao: { sigilo: "publico" } });
+  const { projectId, connectionId } = fonteDePrs({ escopo_padrao: { sigilo: "kaisen" } });
   const limpo = pr(1, { title: "Ajuste pedido pelo Fulano" });
   const comNome = pr(2, { title: "Outro ajuste", html_url: "https://github.com/fulano/repo/pull/2" });
   await coletar(connectionId, { fetch: githubFalso([limpo.issue, comNome.issue], {}, { 1: limpo.falso, 2: comNome.falso }).fetch, env });
