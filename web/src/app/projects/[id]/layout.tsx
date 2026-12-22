@@ -21,6 +21,7 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
     { href: `/projects/${id}/questionnaire`, label: "Questionário" },
     { href: `/projects/${id}/dashboard`, label: "Dashboard" },
     { href: `/projects/${id}/connections`, label: "Fontes conectadas" },
+    { href: `/projects/${id}/destinations`, label: "Destinos" },
   ];
   const isActive = (href: string) =>
     href === `/projects/${id}` ? pathname === href || pathname.startsWith(`${href}/sources`) : pathname.startsWith(href);

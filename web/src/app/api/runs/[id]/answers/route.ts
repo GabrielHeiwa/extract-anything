@@ -1,6 +1,7 @@
 import { fail, ok, route, type Params } from "@/lib/http";
 import { getRun, getVersion, loadQuestionnaire, reviewAnswer } from "@/lib/repo";
 import { db } from "@/lib/db";
+import { avaliarEnviosDaExecucao } from "@/lib/destinos/envio";
 
 export const dynamic = "force-dynamic";
 
@@ -19,5 +20,7 @@ export const PUT = route(async (req, { params }: Params<"id">) => {
     }
   });
   tx();
+  // Destino "depois da revisão": a resposta sai quando nada mais espera revisão.
+  avaliarEnviosDaExecucao(id);
   return ok({ updated: Object.keys(values).length });
 });
