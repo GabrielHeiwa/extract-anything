@@ -19,8 +19,12 @@ export const MAX_LIDOS_POR_COLETA = 500;
  * custa de 4 a 6 chamadas à API; o resto entra na próxima coleta pelo cursor.
  */
 export const MAX_PRS_POR_COLETA = 50;
-/** Status em que o erro vale para todos os PRs (token, permissão, limite de uso): a coleta para em vez de pular. */
-const ERRO_DA_COLETA = new Set([401, 403, 429]);
+/**
+ * Erros definitivos de um PR (sumiu, foi removido, não se processa ou foi barrado por motivo legal): só esse PR é
+ * pulado, com aviso. Qualquer outro erro (token, permissão, limite de uso, 5xx do GitHub) para a coleta como uma
+ * queda de rede: o cursor não anda e a próxima coleta lê o PR de novo, em vez de deixá-lo fora da base sem aviso.
+ */
+export const ERRO_SO_DO_PR = new Set([404, 410, 422, 451]);
 
 /**
  * Cursor composto: data de atualização e número do item, em texto que se compara como texto. Muitos PRs com a
@@ -199,9 +203,9 @@ export const coletorGithubPrs: Coletor<ConfigGithubPrs> = {
           conversa: i.comments > 0 ? await paginas<GhComment>(ctx, token, `${base}/issues/${n}/comments?per_page=100`) : [],
         };
       } catch (err) {
-        // Um PR com defeito não barra os outros. Token, permissão, limite de uso e falha de rede valem para
-        // todos: a coleta para, e a próxima retoma do último item gravado.
-        if (!(err instanceof ErroDoGithub) || ERRO_DA_COLETA.has(err.status)) throw err;
+        // Um PR com defeito definitivo não barra os outros. Os demais erros (token, permissão, limite de uso, 5xx,
+        // falha de rede) param a coleta, e a próxima lê de novo a partir do mesmo cursor.
+        if (!(err instanceof ErroDoGithub) || !ERRO_SO_DO_PR.has(err.status)) throw err;
         avisos.push(`Pull request #${n} pulado: ${err.message}. Ele volta a ser lido quando mudar no GitHub.`);
         continue;
       }

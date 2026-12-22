@@ -4,6 +4,7 @@ import { githubFalso, issue, pr } from "./github-fake";
 import {
   coletorGithubPrs,
   cursorDoItem,
+  ERRO_SO_DO_PR,
   FALTA_TOKEN_PRS,
   MAX_ARQUIVOS,
   MAX_LIDOS_POR_COLETA,
@@ -227,18 +228,50 @@ test("sem token: falha antes de qualquer chamada", async () => {
   assert.equal(gh.chamadas.length, 0);
 });
 
-test("PR cujo detalhe falha é pulado com aviso, e os outros entram", async () => {
+test("PR cujo detalhe falha de vez é pulado com aviso, e os outros entram", async () => {
   const prs = [1, 2, 3].map((n) => pr(n));
   const gh = comPrs(prs);
   delete gh.prs[2]; // sumiu entre a lista e os detalhes
-  gh.erroEm = { "/repos/dono/repo/pulls/3/reviews": { status: 500, message: "Server Error" } };
+  gh.erroEm = { "/repos/dono/repo/pulls/3/reviews": { status: 422, message: "Unprocessable Entity" } };
   const r = await coletorGithubPrs.listarNovos(config, null, ctx(gh));
   assert.deepEqual(r.itens.map((i) => i.id_externo), ["1"]);
   assert.equal(r.avisos!.length, 2);
   assert.match(r.avisos![0], /^Pull request #2 pulado: GitHub respondeu 404 .*Ele volta a ser lido quando mudar no GitHub\.$/);
-  assert.match(r.avisos![1], /^Pull request #3 pulado: GitHub respondeu 500 /);
+  assert.match(r.avisos![1], /^Pull request #3 pulado: GitHub respondeu 422 /);
   // O cursor passa dos pulados: a coleta não trava neles.
   assert.equal(r.cursor, cursorDoItem(prs[2].issue));
+});
+
+test("erro definitivo no detalhe (404, 410, 422, 451) pula só aquele PR", async () => {
+  assert.deepEqual([...ERRO_SO_DO_PR].sort(), [404, 410, 422, 451]);
+  for (const status of ERRO_SO_DO_PR) {
+    const prs = [1, 2].map((n) => pr(n));
+    const gh = comPrs(prs);
+    gh.erroEm = { "/repos/dono/repo/pulls/1/files": { status, message: "Fora do ar para sempre" } };
+    const r = await coletorGithubPrs.listarNovos(config, null, ctx(gh));
+    assert.deepEqual(r.itens.map((i) => i.id_externo), ["2"], String(status));
+    assert.match(r.avisos![0], new RegExp(`^Pull request #1 pulado: GitHub respondeu ${status} `), String(status));
+    assert.equal(r.cursor, cursorDoItem(prs[1].issue), String(status));
+  }
+});
+
+test("falha passageira do GitHub (5xx) no detalhe para a coleta, e a seguinte lê o PR", async () => {
+  for (const [status, caminho] of [
+    [500, "/repos/dono/repo/pulls/2/files"],
+    [502, "/repos/dono/repo/pulls/2"],
+    [503, "/repos/dono/repo/pulls/2/reviews"],
+    [504, "/repos/dono/repo/pulls/2/comments"],
+  ] as const) {
+    const prs = [1, 2, 3].map((n) => pr(n));
+    const gh = comPrs(prs);
+    gh.erroEm = { [caminho]: { status, message: "Server Error" } };
+    // Nada é pulado: a coleta falha, e o cursor (que só anda quando a coleta termina) fica onde estava.
+    await assert.rejects(coletorGithubPrs.listarNovos(config, null, ctx(gh)), new RegExp(`GitHub respondeu ${status} `), String(status));
+    gh.erroEm = {};
+    const r = await coletorGithubPrs.listarNovos(config, null, ctx(gh));
+    assert.deepEqual(r.itens.map((i) => i.id_externo), ["1", "2", "3"], String(status));
+    assert.deepEqual(r.avisos, [], String(status));
+  }
 });
 
 test("erro de token, permissão ou limite no detalhe para a coleta inteira", async () => {

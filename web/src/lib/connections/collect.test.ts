@@ -146,19 +146,49 @@ test("avisos: o que a coleta pulou fica gravado sem o token, e a fonte não entr
   });
   const [p1, p2] = [pr(1), pr(2)];
   const gh = githubFalso([p1.issue, p2.issue], {}, { 1: p1.falso, 2: p2.falso });
-  gh.erroEm = { "/repos/dono/repo/pulls/1/files": { status: 500, message: `Falhou com ${TOKEN}` } };
+  gh.erroEm = { "/repos/dono/repo/pulls/1/files": { status: 422, message: `Falhou com ${TOKEN}` } };
   const r = await coletar(connectionId, { fetch: gh.fetch, env });
 
   assert.equal(r!.erro, null);
   assert.equal(r!.novos, 1);
   assert.equal(r!.avisos.length, 1);
-  assert.match(r!.avisos[0], /^Pull request #1 pulado: GitHub respondeu 500/);
+  assert.match(r!.avisos[0], /^Pull request #1 pulado: GitHub respondeu 422/);
   assert.ok(!r!.avisos[0].includes(TOKEN), "token mascarado");
   const conexao = toConexao(getConnectionRow(connectionId)!);
   assert.notEqual(conexao.estado, "erro");
   assert.equal(conexao.ultima_coleta!.ok, true);
   assert.deepEqual(conexao.ultima_coleta!.avisos, r!.avisos);
   assert.equal(listSources(p.id).length, 1);
+});
+
+test("falha passageira do GitHub (502) no detalhe de um PR: a coleta para com erro e o PR entra na seguinte", async () => {
+  const p = createProject(`Projeto ${Math.random()}`);
+  const { id: connectionId } = createConnection(p.id, {
+    tipo: "github-prs",
+    nome: "Pull requests",
+    config: { repo: "dono/repo", labels: [], estado: "all" },
+    agenda_min: 60,
+  });
+  const prs = [1, 2, 3].map((n) => pr(n, {}, { updated_at: `2026-12-0${n}T10:00:00Z` }));
+  const gh = githubFalso(prs.map((x) => x.issue), {}, Object.fromEntries(prs.map((x) => [x.issue.number, x.falso])));
+  gh.erroEm = { "/repos/dono/repo/pulls/2": { status: 502, message: `Bad Gateway ${TOKEN}` } };
+  const r1 = await coletar(connectionId, { fetch: gh.fetch, env });
+
+  // Nada some em silêncio: a coleta falha à vista, sem o token, e o cursor não passa do PR 2.
+  assert.match(r1!.erro!, /GitHub respondeu 502 em \/repos\/dono\/repo\/pulls\/2/);
+  assert.ok(!r1!.erro!.includes(TOKEN), "token mascarado");
+  assert.equal(toConexao(getConnectionRow(connectionId)!).estado, "erro");
+  assert.equal(getConnectionRow(connectionId)!.cursor, null);
+
+  gh.erroEm = {};
+  const r2 = await coletar(connectionId, { fetch: gh.fetch, env });
+  assert.equal(r2!.erro, null);
+  assert.deepEqual(r2!.avisos, []);
+  assert.deepEqual(
+    listSources(p.id).map((s) => s.name).sort(),
+    ["dono/repo#1 PR 1", "dono/repo#2 PR 2", "dono/repo#3 PR 3"],
+  );
+  assert.notEqual(toConexao(getConnectionRow(connectionId)!).estado, "erro");
 });
 
 test("avisos: guarda no máximo MAX_AVISOS por coleta e diz quantos ficaram de fora", () => {
