@@ -1,12 +1,16 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { montarCartoes } from "../destinos/galileu";
 import { lerListaDeNomes } from "../destinos/nomes";
-import { githubFalso, pr } from "./github-fake";
+import type { Coletores } from "./collectors";
 import type { RegraDeEscopo } from "./escopo";
+import { githubFalso, pr } from "./github-fake";
+import { coletorPasta, type ConfigPasta } from "./pasta";
+import type { Coletor, ItemColetado } from "./types";
 
 // Banco temporário: DATA_DIR precisa existir antes de lib/config ser carregado. Repositório, pastas, pessoas e
 // escopos fictícios.
@@ -14,7 +18,8 @@ process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "ea-coletores-"));
 const { db } = await import("../db");
 const repo = await import("../repo");
 const { csvDoProjeto } = await import("../export");
-const { coletar } = await import("./collect");
+const { coletar, PEDACO } = await import("./collect");
+const { UPLOAD_DIR } = await import("../config");
 const conns = await import("./repo");
 
 type Escopo = { escopo_padrao?: Record<string, string>; regras_escopo?: RegraDeEscopo[] };
@@ -113,8 +118,8 @@ test("github-prs idempotência: coletar de novo não duplica; revisão nova vira
 
   p1.falso.revisoes.push({ id: 1, user: { login: "revisora-teste" }, body: "Pode mesclar.", state: "APPROVED", submitted_at: "2026-12-06T10:00:00Z" });
   p1.issue.updated_at = "2026-12-06T12:00:00Z";
-  // O since é inclusivo: o PR 2, com a data igual ao cursor, volta e é reconhecido como igual.
-  assert.deepEqual(contagem(await coletar(connectionId, { fetch: gh.fetch, env })), { novos: 0, atualizados: 1, iguais: 1, erro: null });
+  // O cursor (data e número) já passou do PR 2: ele não volta, mesmo com o since do GitHub incluindo a data dele.
+  assert.deepEqual(contagem(await coletar(connectionId, { fetch: gh.fetch, env })), { novos: 0, atualizados: 1, iguais: 0, erro: null });
   const nomes = repo.listSources(projectId).map((s) => s.name).sort();
   assert.deepEqual(nomes, ["dono/repo#1 PR 1 (v2)", "dono/repo#2 PR 2"], "a versão anterior sai das listas do projeto");
   assert.equal(jobsDeNormalizar() - jobs, 1);
@@ -211,6 +216,137 @@ test("pasta: pasta que sai da raiz por link falha sem criar nada e sem mostrar o
   assert.ok(!r!.erro!.includes(raiz) && !r!.erro!.includes(fora));
   assert.equal(repo.listSources(projectId).length, 0);
   assert.equal(conns.toConexao(conns.getConnectionRow(connectionId)!).estado, "erro");
+});
+
+/** Coletor pasta com um gancho entre a listagem e a gravação (o momento de uma troca no disco). */
+function pastaComGancho(depoisDeListar: (itens: ItemColetado[]) => void, aberturas = { n: 0 }): Coletores {
+  return {
+    pasta: {
+      ...(coletorPasta as Coletor<unknown>),
+      async listarNovos(config, cursor, ctx) {
+        const lista = await coletorPasta.listarNovos(config as ConfigPasta, cursor, ctx);
+        for (const i of lista.itens) {
+          const abrir = i.arquivo!.abrir;
+          i.arquivo!.abrir = () => (aberturas.n++, abrir());
+        }
+        depoisDeListar(lista.itens);
+        return lista;
+      },
+    },
+  };
+}
+const provisorios = () => (fs.existsSync(UPLOAD_DIR) ? fs.readdirSync(UPLOAD_DIR).filter((n) => n.startsWith(".coleta-")) : []);
+const comoRoot = process.getuid?.() === 0;
+
+test("pasta: arquivo trocado por atalho entre listar e ler não grava conteúdo de fora; os outros entram", async () => {
+  const { raiz, env: envPasta } = raizFalsa({ "atas/a.md": "# A", "atas/b.md": "# B", "atas/sub/c.md": "# C" });
+  const fora = fs.mkdtempSync(path.join(os.tmpdir(), "ea-fora-"));
+  fs.writeFileSync(path.join(fora, "b.md"), "SEGREDO DE FORA");
+  fs.writeFileSync(path.join(fora, "c.md"), "SEGREDO DE FORA");
+  const { projectId, connectionId } = fonteDePasta("atas", { escopo_padrao: { projeto: "demo" } });
+  const coletores = pastaComGancho(() => {
+    fs.rmSync(path.join(raiz, "atas/b.md"));
+    fs.symlinkSync(path.join(fora, "b.md"), path.join(raiz, "atas/b.md"));
+    fs.rmSync(path.join(raiz, "atas/sub"), { recursive: true });
+    fs.symlinkSync(fora, path.join(raiz, "atas/sub"));
+  });
+  const r = await coletar(connectionId, { env: envPasta, coletores });
+
+  assert.deepEqual(contagem(r), { novos: 1, atualizados: 0, iguais: 0, erro: null });
+  assert.deepEqual(r!.avisos, [
+    "Arquivo b.md pulado: virou um atalho (link).",
+    "Arquivo sub/c.md pulado: saiu da pasta liberada (trocado por um atalho).",
+  ]);
+  assert.deepEqual(repo.listSources(projectId).map((s) => s.name), ["a.md"]);
+  for (const s of repo.listSources(projectId)) assert.ok(!fs.readFileSync(s.file_path!, "utf8").includes("SEGREDO"));
+  assert.notEqual(conns.toConexao(conns.getConnectionRow(connectionId)!).estado, "erro");
+  assert.deepEqual(provisorios(), []);
+});
+
+test("pasta: arquivo sem permissão vira aviso sem o caminho do disco, e os seguintes entram", { skip: comoRoot && "root lê tudo" }, async () => {
+  const { raiz, env: envPasta } = raizFalsa({ "atas/a.md": "# A", "atas/b.md": "# B", "atas/c.md": "# C" });
+  const { projectId, connectionId } = fonteDePasta("atas", { escopo_padrao: { projeto: "demo" } });
+  fs.chmodSync(path.join(raiz, "atas/b.md"), 0o000);
+  try {
+    const r = await coletar(connectionId, { env: envPasta });
+    assert.deepEqual(contagem(r), { novos: 2, atualizados: 0, iguais: 0, erro: null });
+    assert.deepEqual(r!.avisos, ["Arquivo b.md pulado: sem permissão de leitura."]);
+    const coleta = conns.toConexao(conns.getConnectionRow(connectionId)!).ultima_coleta!;
+    assert.ok(!JSON.stringify(coleta).includes(raiz), "nada do caminho do disco na coleta");
+    assert.deepEqual(repo.listSources(projectId).map((s) => s.name).sort(), ["a.md", "c.md"]);
+  } finally {
+    fs.chmodSync(path.join(raiz, "atas/b.md"), 0o644);
+  }
+  // Com a permissão de volta, ele entra na próxima coleta.
+  assert.deepEqual(contagem(await coletar(connectionId, { env: envPasta })), { novos: 1, atualizados: 0, iguais: 2, erro: null });
+});
+
+test("pasta: lê em pedaços e não abre de novo o arquivo que não mudou", async () => {
+  const grande = Buffer.alloc(PEDACO * 2 + 123);
+  for (let i = 0; i < grande.length; i++) grande[i] = 32 + (i % 90);
+  const { raiz, env: envPasta } = raizFalsa({ "atas/b.md": "# B" });
+  fs.writeFileSync(path.join(raiz, "atas/grande.txt"), grande);
+  const { projectId, connectionId } = fonteDePasta("atas", { escopo_padrao: { projeto: "demo" } });
+  const aberturas = { n: 0 };
+  const coletores = pastaComGancho(() => {}, aberturas);
+
+  assert.deepEqual(contagem(await coletar(connectionId, { env: envPasta, coletores })), { novos: 2, atualizados: 0, iguais: 0, erro: null });
+  assert.equal(aberturas.n, 2);
+  const s = fonte(projectId, "grande.txt");
+  assert.ok(fs.readFileSync(s.file_path!).equals(grande), "cópia completa, pedaço por pedaço");
+  assert.equal(s.size, grande.length);
+  assert.equal(s.sha256, createHash("sha256").update(grande).digest("hex"));
+
+  // Nada mudou: tamanho e datas iguais, a coleta nem abre os arquivos.
+  aberturas.n = 0;
+  assert.deepEqual(contagem(await coletar(connectionId, { env: envPasta, coletores })), { novos: 0, atualizados: 0, iguais: 2, erro: null });
+  assert.equal(aberturas.n, 0);
+  // Só a data mudou: abre e compara pelo hash (igual); na seguinte, já não abre.
+  const agora = new Date(Date.now() + 5000);
+  fs.utimesSync(path.join(raiz, "atas/b.md"), agora, agora);
+  assert.deepEqual(contagem(await coletar(connectionId, { env: envPasta, coletores })), { novos: 0, atualizados: 0, iguais: 2, erro: null });
+  assert.equal(aberturas.n, 1);
+  aberturas.n = 0;
+  await coletar(connectionId, { env: envPasta, coletores });
+  assert.equal(aberturas.n, 0);
+  assert.deepEqual(provisorios(), []);
+});
+
+test("pasta: arquivo que cresce além do teto durante a coleta é pulado com aviso, sem deixar cópia", async () => {
+  const { raiz, env: envPasta } = raizFalsa({ "atas/a.md": "# A", "atas/cresce.txt": "pequeno" });
+  const { projectId, connectionId } = fonteDePasta("atas", { escopo_padrao: { projeto: "demo" } });
+  const coletores = pastaComGancho(() => fs.appendFileSync(path.join(raiz, "atas/cresce.txt"), Buffer.alloc(PEDACO + 10, "x")));
+  const r = await coletar(connectionId, { env: { ...envPasta, COLETOR_PASTA_MAX_MB: "1" }, coletores });
+  assert.deepEqual(contagem(r), { novos: 1, atualizados: 0, iguais: 0, erro: null });
+  assert.deepEqual(r!.avisos, ["Arquivo cresce.txt pulado: passou do teto de 1 MB."]);
+  assert.deepEqual(repo.listSources(projectId).map((s) => s.name), ["a.md"]);
+  assert.deepEqual(provisorios(), []);
+});
+
+test("github-prs: mais PRs que o teto na mesma data entram todos em coletas seguidas, com aviso", async () => {
+  const { projectId, connectionId } = fonteDePrs({ escopo_padrao: { projeto: "demo" } });
+  const prs = Array.from({ length: 55 }, (_, i) => pr(i + 1, {}, { updated_at: "2026-12-02T09:00:00Z" }));
+  const gh = githubFalso(prs.map((p) => p.issue), {}, Object.fromEntries(prs.map((p) => [p.issue.number, p.falso])));
+  const primeira = await coletar(connectionId, { fetch: gh.fetch, env });
+  assert.equal(primeira!.novos, 50);
+  assert.deepEqual(primeira!.avisos, ["Teto de 50 pull requests por coleta atingido: os demais entram nas próximas coletas."]);
+  const segunda = await coletar(connectionId, { fetch: gh.fetch, env });
+  assert.deepEqual(contagem(segunda), { novos: 5, atualizados: 0, iguais: 0, erro: null });
+  assert.deepEqual(segunda!.avisos, []);
+  assert.deepEqual(contagem(await coletar(connectionId, { fetch: gh.fetch, env })), { novos: 0, atualizados: 0, iguais: 0, erro: null });
+  assert.equal(repo.listSources(projectId).length, 55);
+});
+
+test("github-prs: PR cujo detalhe falha vira aviso; os outros entram e a fonte não fica em erro", async () => {
+  const { projectId, connectionId } = fonteDePrs({ escopo_padrao: { projeto: "demo" } });
+  const [p1, p2, p3] = [pr(1), pr(2), pr(3)];
+  const gh = githubFalso([p1.issue, p2.issue, p3.issue], {}, { 1: p1.falso, 3: p3.falso });
+  const r = await coletar(connectionId, { fetch: gh.fetch, env });
+  assert.deepEqual(contagem(r), { novos: 2, atualizados: 0, iguais: 0, erro: null });
+  assert.equal(r!.avisos.length, 1);
+  assert.match(r!.avisos[0], /^Pull request #2 pulado: GitHub respondeu 404/);
+  assert.deepEqual(repo.listSources(projectId).map((s) => s.name).sort(), ["dono/repo#1 PR 1", "dono/repo#3 PR 3"]);
+  assert.notEqual(conns.toConexao(conns.getConnectionRow(connectionId)!).estado, "erro");
 });
 
 // ---------- filtro de nomes no envio ao Galileu ----------
