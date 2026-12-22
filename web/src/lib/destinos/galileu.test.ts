@@ -155,3 +155,90 @@ test("conexão: a senha do arquivo vai junto (a URL não tem senha)", () => {
   assert.equal(opcoesDaConexao({ url: "postgres://galileu_agente@banco/galileu", senha: "x" }).port, 5432);
   assert.equal(opcoesDaConexao({ url: "postgres://galileu_agente@banco/galileu", senha: "x" }).ssl, undefined);
 });
+
+// ---------- rodada 2 da revisão ----------
+
+test("filtro: espaços repetidos, quebra de linha do Windows, invisíveis e largura cheia não escapam", () => {
+  const lista = lerListaDeNomes("Fulano Demo\n");
+  const casos: [string, string][] = [
+    ["dois espaços", "Visto por Fulano  Demo ontem"],
+    ["tabulação e espaços", "Visto por Fulano \t  Demo ontem"],
+    ["quebra de linha do Windows", "Visto por Fulano\r\nDemo ontem"],
+    ["espaço de largura zero", "Visto por Fu\u200Blano Demo ontem"],
+    ["hífen invisível", "Visto por Fula\u00ADno Demo ontem"],
+    ["junção invisível", "Visto por Fulano\u2060 Demo ontem"],
+    ["marca de ordem de bytes", "Visto por Fulano D\uFEFFemo ontem"],
+    ["letras de largura cheia", "Visto por \uFF26\uFF55\uFF4C\uFF41\uFF4E\uFF4F \uFF24\uFF45\uFF4D\uFF4F ontem"],
+    ["espaço ideográfico", "Visto por Fulano\u3000Demo ontem"],
+  ];
+  for (const [caso, texto] of casos) {
+    const r = filtrarNomes(texto, lista);
+    assert.equal(r.texto, "Visto por (nome removido) ontem", caso);
+    assert.equal(r.trocas, 1, caso);
+  }
+  // Invisível no lugar do espaço também separa palavras.
+  assert.equal(filtrarNomes("Visto por\u200BFulano Demo", lista).texto, "Visto por\u200B(nome removido)");
+  // O resto do texto não muda: espaços fora do nome ficam como estavam.
+  assert.equal(filtrarNomes("A  b\r\nFulano Demo  c", lista).texto, "A  b\r\n(nome removido)  c");
+  // Na lista, a mesma normalização vale para o nome escrito.
+  assert.equal(filtrarNomes("Fulano Demo", lerListaDeNomes("\uFF26ulano   Demo")).texto, "(nome removido)");
+});
+
+test("lista de nomes: nome com menos de 3 letras é recusado e bloqueia o envio", () => {
+  assert.throws(() => lerListaDeNomes("Fulano\nJo\n"), /linha 2 da lista de nomes tem menos de 3 letras/);
+  assert.throws(() => lerListaDeNomes("Z"), /menos de 3 letras/);
+  assert.equal(lerListaDeNomes("Ana\n => troca\n").length, 1);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ea-galileu-curto-"));
+  const arq = (nome: string, texto: string) => (fs.writeFileSync(path.join(dir, nome), texto), path.join(dir, nome));
+  const env = {
+    GALILEU_URL: "postgres://agente@127.0.0.1:5432/galileu",
+    GALILEU_AGENTE_SENHA_FILE: arq("senha", "senha-de-teste"),
+    GALILEU_CHAVE_FILE: arq("chave", "chave-de-teste"),
+    GALILEU_NOMES_PROIBIDOS_FILE: arq("nomes", "Fulano\nX\n"),
+  };
+  assert.throws(() => lerConfigGalileu(env), (e: Error) => e instanceof EnvioBloqueado && /linha 2/.test(e.message) && !e.message.includes("X\n"));
+});
+
+test("sigilo: só os níveis da lista; nomes internos do JavaScript são recusados", () => {
+  for (const sigilo of ["toString", "constructor", "__proto__", "hasOwnProperty", "valueOf", "isPrototypeOf"])
+    assert.throws(() => sigiloDoEscopo({ sigilo, dominio: "dev" }), EnvioBloqueado, sigilo);
+  for (const sigilo of ["publico", "kaisen", "dominio", "privado", "secreto"]) assert.equal(sigiloDoEscopo({ sigilo, dominio: "dev" }).escopo, sigilo);
+});
+
+test("domínio: o do escopo do conteúdo ganha do valor fixo do mapa", () => {
+  const { cartoes, fonte } = montarCartoes({ ...pedido, escopo: { sigilo: "kaisen", dominio: "demo" }, registros: [{ ...registro, dominio: "dev" }] }, nomes);
+  assert.equal(cartoes[0].dominio, "demo");
+  assert.equal(fonte.dominio, "demo");
+  // Sem domínio no escopo, vale o fixo.
+  assert.equal(montarCartoes(pedido, nomes).cartoes[0].dominio, "dev");
+});
+
+test("sigilo publico: o filtro vale para todo texto enviado; nos outros níveis, conteúdo e tecnologias seguem o sigilo", () => {
+  const comNomes = { ...registro, conteudo: "Problema: Fulano de Tal achou a fila parada na Acme Ltda.", tecnologias: ["SQLite", "Fulano"] };
+  const publico = montarCartoes({ ...pedido, escopo: { sigilo: "publico" }, registros: [comNomes] }, nomes);
+  assert.equal(publico.cartoes[0].escopo, "publico");
+  assert.equal(publico.cartoes[0].conteudo, "Problema: (nome removido) achou a fila parada na o cliente.");
+  assert.deepEqual(publico.cartoes[0].tecnologias, ["SQLite", "(nome removido)"]);
+  assert.equal(publico.cartoes[0].titulo, "Fila parou depois do deploy do (nome removido)");
+  assert.equal(publico.fonte.titulo, "Conversa com (nome removido)");
+  assert.equal(publico.trocas, 6);
+
+  const interno = montarCartoes({ ...pedido, registros: [comNomes] }, nomes);
+  assert.equal(interno.cartoes[0].conteudo, comNomes.conteudo);
+  assert.deepEqual(interno.cartoes[0].tecnologias, comNomes.tecnologias);
+});
+
+test("endereço da fonte: sai sem o que vem depois de ? ou #; no publico, endereço com nome não vai", () => {
+  const fonteCom = (origem: string, escopo: Record<string, string> = { sigilo: "kaisen" }) =>
+    montarCartoes({ ...pedido, escopo, fonte: { ...pedido.fonte, origem } }, nomes).fonte;
+  assert.equal(fonteCom("https://exemplo.test/issues/1?token=abc&u=Fulano").url, "https://exemplo.test/issues/1");
+  assert.equal(fonteCom("https://exemplo.test/issues/1#comentario-de-fulano").referencia, "https://exemplo.test/issues/1");
+  // Nos outros níveis o caminho segue o sigilo; no publico, um nome no caminho tira o endereço.
+  assert.equal(fonteCom("https://exemplo.test/fulano-de-tal/1").url, "https://exemplo.test/fulano-de-tal/1");
+  for (const origem of ["https://exemplo.test/fulano-de-tal/1", "https://exemplo.test/Fulano%20de%20Tal", "https://acme-ltda.exemplo.test/x"]) {
+    const f = fonteCom(origem, { sigilo: "publico" });
+    assert.equal(f.url, null, origem);
+    assert.equal(f.referencia, "extract-anything:src-1", origem);
+  }
+  assert.equal(fonteCom("https://exemplo.test/issues/1", { sigilo: "publico" }).url, "https://exemplo.test/issues/1");
+});

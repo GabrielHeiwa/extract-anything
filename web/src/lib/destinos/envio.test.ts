@@ -192,3 +192,18 @@ test("só a execução mais recente conta; destino pausado não recebe", async (
   assert.equal(envios(d.id)[0].estado, "bloqueado");
   assert.match(envios(d.id)[0].nota ?? "", /pausado/);
 });
+
+test("mapa salvo inválido no banco: o worker confere de novo e bloqueia, sem enviar", async () => {
+  const { d, run, versao } = cenario();
+  const salvo = dest.getMapaSalvo(d.id, versao.id)!.mapa;
+  const adulterado = { ...salvo, itens: [...salvo.itens.filter((i) => i.destino !== "dominio"), { destino: "dominio", origens: ["cartoes[].titulo"] }] };
+  db().prepare("UPDATE destination_maps SET mapping = ? WHERE destination_id = ?").run(JSON.stringify(adulterado), d.id);
+  envio.avaliarEnviosDaExecucao(run.id);
+  const [e] = envios(d.id);
+  const f = enviadorFalso();
+  await envio.executarEnvio(e.id, f.enviadores);
+  assert.equal(f.pedidos.length, 0);
+  const [depois] = envios(d.id);
+  assert.equal(depois.estado, "bloqueado");
+  assert.match(depois.nota ?? "", /mapa salvo inválido.*"Domínio" não pode vir da resposta/);
+});

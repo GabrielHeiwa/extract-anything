@@ -17,7 +17,7 @@ import { needsReview } from "../review";
 import type { Run, Source } from "../types";
 import { TIPOS, type TipoDeDestino } from "./catalogo";
 import { EnvioBloqueado, enviarAoGalileu, type PedidoGalileu, type ResultadoGalileu } from "./galileu";
-import { aplicarMapa, camposDaResposta } from "./mapa";
+import { aplicarMapa, camposDaResposta, validarMapa } from "./mapa";
 import { getDestinationRow, getMapaSalvo, listDestinationRows, type DestinationRow, type EstadoDoEnvio, type SendRow } from "./repo";
 
 /** Estados que um novo fato (revisão, escopo, mapa, retomar) pode mudar. */
@@ -150,6 +150,9 @@ export async function executarEnvio(sendId: string, enviadores: Enviadores = ENV
 
   const campos = camposDaResposta(loadQuestionnaire(getVersion(run.version_id)!));
   const mapa = getMapaSalvo(d.id, run.version_id)!.mapa;
+  // A API só salva mapa válido; confere de novo porque o banco local pode ter sido mexido por fora.
+  const problemas = validarMapa(TIPOS[d.type].campos, campos, mapa);
+  if (problemas.length) return marcar(s.id, "bloqueado", { nota: `mapa salvo inválido, confira e salve de novo: ${problemas[0]}` });
   const resposta = Object.fromEntries(
     answersForRun(run.id)
       .filter((a) => a.status === "answered")

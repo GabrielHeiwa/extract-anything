@@ -9,7 +9,9 @@
  *  - Só escreve pelas funções e permissões do agente: `galileu.fontes` (a fonte de onde veio) e
  *    `galileu.registrar` (o cartão, ligado à fonte). Tudo numa transação: ou entram todos os cartões, ou nenhum.
  *  - O sigilo vem do escopo do conteúdo, decidido em código antes da extração, nunca da resposta do modelo.
- *  - Título e resumo público passam pelo filtro de nomes (nomes.ts). Sem lista de nomes, nada sai.
+ *  - Título, resumo público e título da fonte passam pelo filtro de nomes (nomes.ts). Com sigilo `publico`,
+ *    todo texto enviado passa (conteúdo, tecnologias e o endereço da fonte). Sem lista de nomes, nada sai.
+ *  - O endereço da fonte vai sem o que vem depois de "?" ou "#" (pode ter token ou nome).
  */
 import fs from "node:fs";
 import type { Escopo } from "../connections/escopo";
@@ -49,7 +51,13 @@ export function lerConfigGalileu(env: Record<string, string | undefined> = proce
   const senha = ler("GALILEU_AGENTE_SENHA_FILE").trim();
   const chave = ler("GALILEU_CHAVE_FILE").trim();
   if (!senha || !chave) throw new EnvioBloqueado("arquivo de senha ou de chave do Galileu vazio");
-  const nomes = lerListaDeNomes(ler("GALILEU_NOMES_PROIBIDOS_FILE"));
+  let nomes: NomeProibido[];
+  try {
+    nomes = lerListaDeNomes(ler("GALILEU_NOMES_PROIBIDOS_FILE"));
+  } catch (err) {
+    if (err instanceof EnvioBloqueado) throw err;
+    throw new EnvioBloqueado(`GALILEU_NOMES_PROIBIDOS_FILE: ${(err as Error).message}`);
+  }
   if (!nomes.length) throw new EnvioBloqueado("lista de nomes proibidos vazia: sem filtro de nomes, nada é enviado");
   return { url, senha, chave, nomes };
 }
@@ -66,7 +74,8 @@ const CLIENTE = /^[a-z0-9][a-z0-9-]*$/;
  */
 export function sigiloDoEscopo(escopo: Escopo, dominioFixo?: string) {
   const { sigilo, cliente } = escopo;
-  if (sigilo !== undefined && (!(sigilo in NIVEL) || sigilo === "cliente"))
+  // Object.hasOwn: só os níveis da lista (o `in` aceitaria "toString", "constructor"...).
+  if (sigilo !== undefined && (!Object.hasOwn(NIVEL, sigilo) || sigilo === "cliente"))
     throw new EnvioBloqueado(`sigilo "${sigilo}" não existe no Galileu (use publico, kaisen, dominio, privado ou secreto)`);
   if (cliente !== undefined && !CLIENTE.test(cliente))
     throw new EnvioBloqueado("cliente do escopo fora do formato do Galileu (minúsculas, números e hífen)");
@@ -89,6 +98,15 @@ export interface PedidoGalileu {
   fonte: { id: string; nome: string; origem: string; tipo: string };
 }
 
+/** Endereço como texto para o filtro: sem %20 e afins, e "-", "_", ".", "+" e "/" viram espaço. */
+function decodificar(url: string) {
+  let texto = url;
+  try {
+    texto = decodeURIComponent(url);
+  } catch {}
+  return texto.replace(/[-_.+/]+/g, " ");
+}
+
 /** Monta os cartões já filtrados e conferidos. Problema em qualquer um bloqueia o envio inteiro. */
 export function montarCartoes(pedido: PedidoGalileu, nomes: NomeProibido[]) {
   let trocas = 0;
@@ -99,13 +117,16 @@ export function montarCartoes(pedido: PedidoGalileu, nomes: NomeProibido[]) {
   };
   const dominioFixo = pedido.registros.find((r) => typeof r.dominio === "string")?.dominio as string | undefined;
   const sigilo = sigiloDoEscopo(pedido.escopo, dominioFixo);
+  // Cartão público: qualquer um lê tudo, então todo texto passa pelo filtro, não só título e resumo.
+  const publico = sigilo.escopo === "publico";
+  const doEscopo = (v: unknown) => (publico ? filtrar(v) : String(v ?? ""));
   const cartoes = pedido.registros.map((r, i) => {
     const c = {
       tipo: String(r.tipo ?? ""),
       titulo: filtrar(r.titulo),
-      conteudo: String(r.conteudo ?? ""),
+      conteudo: doEscopo(r.conteudo),
       resumo_publico: filtrar(r.resumo_publico),
-      tecnologias: Array.isArray(r.tecnologias) ? r.tecnologias.map(String) : [],
+      tecnologias: Array.isArray(r.tecnologias) ? r.tecnologias.map(doEscopo) : [],
       ...(r.valido_ate ? { valido_ate: String(r.valido_ate) } : {}),
       ...sigilo,
     };
@@ -119,7 +140,9 @@ export function montarCartoes(pedido: PedidoGalileu, nomes: NomeProibido[]) {
     if (problemas.length) throw new EnvioBloqueado(`cartão ${i + 1}: ${problemas.join(", ")}`);
     return c;
   });
-  const url = /^https?:\/\//.test(pedido.fonte.origem) ? pedido.fonte.origem : null;
+  // Sem o que vem depois de "?" ou "#" (token, nome de quem abriu). Público: se o endereço tem nome, não vai.
+  let url = /^https?:\/\//.test(pedido.fonte.origem) ? pedido.fonte.origem.replace(/[?#].*$/s, "") : null;
+  if (url && publico && filtrarNomes(decodificar(url), nomes).trocas) url = null;
   const fonte = {
     referencia: url ?? `extract-anything:${pedido.fonte.id}`,
     tipo: pedido.fonte.tipo,
