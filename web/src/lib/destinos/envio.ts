@@ -151,14 +151,20 @@ export async function executarEnvio(sendId: string, enviadores: Enviadores = ENV
   const campos = camposDaResposta(loadQuestionnaire(getVersion(run.version_id)!));
   const mapa = getMapaSalvo(d.id, run.version_id)!.mapa;
   // A API só salva mapa válido; confere de novo porque o banco local pode ter sido mexido por fora.
-  const problemas = validarMapa(TIPOS[d.type].campos, campos, mapa);
-  if (problemas.length) return marcar(s.id, "bloqueado", { nota: `mapa salvo inválido, confira e salve de novo: ${problemas[0]}` });
   const resposta = Object.fromEntries(
     answersForRun(run.id)
       .filter((a) => a.status === "answered")
       .map((a) => [a.question_key, parseJson<unknown>(a.value, null)]),
   );
-  const registros = aplicarMapa(TIPOS[d.type].campos, campos, mapa, resposta);
+  let registros: ReturnType<typeof aplicarMapa>;
+  try {
+    const problemas = validarMapa(TIPOS[d.type].campos, campos, mapa);
+    if (problemas.length) return marcar(s.id, "bloqueado", { nota: `mapa salvo inválido, confira e salve de novo: ${problemas[0]}` });
+    registros = aplicarMapa(TIPOS[d.type].campos, campos, mapa, resposta);
+  } catch {
+    // Formato quebrado ({}, itens nulos, item sem origens): a conferência nem consegue ler o mapa.
+    return marcar(s.id, "bloqueado", { nota: "mapa salvo inválido, confira e salve de novo: formato do mapa quebrado" });
+  }
   try {
     const r = await enviadores[d.type]({
       registros,

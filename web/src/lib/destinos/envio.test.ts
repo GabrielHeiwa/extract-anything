@@ -207,3 +207,18 @@ test("mapa salvo inválido no banco: o worker confere de novo e bloqueia, sem en
   assert.equal(depois.estado, "bloqueado");
   assert.match(depois.nota ?? "", /mapa salvo inválido.*"Domínio" não pode vir da resposta/);
 });
+
+test("mapa salvo com formato quebrado: bloqueado com nota, sem enviar", async () => {
+  for (const mapping of ["{}", JSON.stringify({ itens: null, fixos: {} }), JSON.stringify({ itens: [], fixos: null }), "null", JSON.stringify({ itens: [{ destino: "titulo" }], fixos: {} })]) {
+    const { d, run } = cenario();
+    db().prepare("UPDATE destination_maps SET mapping = ? WHERE destination_id = ?").run(mapping, d.id);
+    envio.avaliarEnviosDaExecucao(run.id);
+    const [e] = envios(d.id);
+    const f = enviadorFalso();
+    await envio.executarEnvio(e.id, f.enviadores);
+    assert.equal(f.pedidos.length, 0, mapping);
+    const [depois] = envios(d.id);
+    assert.equal(depois.estado, "bloqueado", mapping);
+    assert.match(depois.nota ?? "", /mapa salvo inválido/, mapping);
+  }
+});

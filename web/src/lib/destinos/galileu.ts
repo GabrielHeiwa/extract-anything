@@ -10,8 +10,11 @@
  *    `galileu.registrar` (o cartão, ligado à fonte). Tudo numa transação: ou entram todos os cartões, ou nenhum.
  *  - O sigilo vem do escopo do conteúdo, decidido em código antes da extração, nunca da resposta do modelo.
  *  - Título, resumo público e título da fonte passam pelo filtro de nomes (nomes.ts). Com sigilo `publico`,
- *    todo texto enviado passa (conteúdo, tecnologias e o endereço da fonte). Sem lista de nomes, nada sai.
- *  - O endereço da fonte vai sem o que vem depois de "?" ou "#" (pode ter token ou nome).
+ *    todo texto enviado passa (conteúdo, tecnologias e o endereço da fonte). Sem lista de nomes, nada sai. *  - O endereço da fonte vai sem usuário e senha e sem o que vem depois de "?" ou "#" (pode ter token ou nome).
+ *    Vale também para o título da fonte quando ele é um endereço (página sem título, link direto de arquivo).
+ *    Endereço que não dá para ler ou decodificar não vai (na dúvida, não manda).
+ *  - Quando o corte tirou algo que separa uma página de outra (consulta, usuário, rota depois de "#/" ou "#!"),
+ *    a referência da fonte é `extract-anything:<id>`, para páginas diferentes não virarem uma fonte só.
  */
 import fs from "node:fs";
 import type { Escopo } from "../connections/escopo";
@@ -98,13 +101,59 @@ export interface PedidoGalileu {
   fonte: { id: string; nome: string; origem: string; tipo: string };
 }
 
-/** Endereço como texto para o filtro: sem %20 e afins, e "-", "_", ".", "+" e "/" viram espaço. */
-function decodificar(url: string) {
-  let texto = url;
+const ENDERECO_WEB = /^https?:\/\//i;
+
+/**
+ * Endereço web que pode sair: sem usuário e senha e sem o que vem depois de "?" ou "#". `cortou` diz se saiu algo
+ * que separa uma página de outra (consulta, usuário, rota depois de "#/" ou "#!"). Null se não for endereço válido.
+ */
+function limparEndereco(endereco: string) {
+  let u: URL;
   try {
-    texto = decodeURIComponent(url);
-  } catch {}
-  return texto.replace(/[-_.+/]+/g, " ");
+    u = new URL(endereco.trim());
+  } catch {
+    return null;
+  }
+  if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+  const cortou = Boolean(u.username || u.password || u.search || /^#[/!]/.test(u.hash));
+  return { url: u.origin + u.pathname, site: u.hostname, cortou };
+}
+
+/**
+ * Endereço como texto para o filtro: decodifica %20 e afins (até 3 vezes, por causa do %2520) e lê de dois jeitos,
+ * com "-", "_", ".", "+" e "/" como espaço e com tudo que não é letra ou número como espaço. Null se não der para
+ * decodificar (um "%" solto, por exemplo).
+ */
+function textosDoEndereco(endereco: string): string[] | null {
+  let texto = endereco;
+  for (let i = 0; i < 3 && /%[0-9a-f]{2}/i.test(texto); i++) {
+    try {
+      texto = decodeURIComponent(texto);
+    } catch {
+      return null;
+    }
+  }
+  if (/%[0-9a-f]{2}/i.test(texto)) return null;
+  return [texto.replace(/[-_.+/]+/g, " "), texto.replace(/[^\p{L}\p{N}]+/gu, " ")];
+}
+
+/** O endereço tem nome da lista, ou não dá para conferir. */
+function enderecoComNome(endereco: string, nomes: NomeProibido[]) {
+  const textos = textosDoEndereco(endereco);
+  return !textos || textos.some((t) => filtrarNomes(t, nomes).trocas > 0);
+}
+
+/**
+ * Título da fonte quando ele é um endereço: o mesmo corte da `url`. Com nome no caminho, vai só o site; com nome
+ * também no site (ou endereço ilegível), um título neutro. Vale em todos os níveis, porque o título sempre passa
+ * pelo filtro.
+ */
+function tituloDeEndereco(endereco: string, nomes: NomeProibido[]) {
+  const limpo = limparEndereco(endereco);
+  if (!limpo) return "página web";
+  const original = endereco.trim().replace(/[?#].*$/s, "");
+  if (!enderecoComNome(limpo.url, nomes) && !enderecoComNome(original, nomes)) return limpo.url;
+  return enderecoComNome(limpo.site, nomes) ? "página web" : limpo.site;
 }
 
 /** Monta os cartões já filtrados e conferidos. Problema em qualquer um bloqueia o envio inteiro. */
@@ -140,14 +189,19 @@ export function montarCartoes(pedido: PedidoGalileu, nomes: NomeProibido[]) {
     if (problemas.length) throw new EnvioBloqueado(`cartão ${i + 1}: ${problemas.join(", ")}`);
     return c;
   });
-  // Sem o que vem depois de "?" ou "#" (token, nome de quem abriu). Público: se o endereço tem nome, não vai.
-  let url = /^https?:\/\//.test(pedido.fonte.origem) ? pedido.fonte.origem.replace(/[?#].*$/s, "") : null;
-  if (url && publico && filtrarNomes(decodificar(url), nomes).trocas) url = null;
+  // Sem usuário, senha e o que vem depois de "?" ou "#" (token, nome de quem abriu). Público: se o endereço tem
+  // nome, ou não dá para conferir, não vai.
+  const origem = String(pedido.fonte.origem ?? "");
+  const limpo = ENDERECO_WEB.test(origem.trim()) ? limparEndereco(origem) : null;
+  let url = limpo?.url ?? null;
+  if (url && publico && (enderecoComNome(url, nomes) || enderecoComNome(origem.trim().replace(/[?#].*$/s, ""), nomes))) url = null;
+  const nome = String(pedido.fonte.nome ?? "");
   const fonte = {
-    referencia: url ?? `extract-anything:${pedido.fonte.id}`,
+    // Corte que tirou algo que separa páginas: a referência é a do extract-anything, não o endereço cortado.
+    referencia: url && !limpo?.cortou ? url : `extract-anything:${pedido.fonte.id}`,
     tipo: pedido.fonte.tipo,
     url,
-    titulo: filtrar(pedido.fonte.nome),
+    titulo: filtrar(ENDERECO_WEB.test(nome.trim()) ? tituloDeEndereco(nome, nomes) : nome),
     ...sigilo,
   };
   return { cartoes, fonte, trocas };

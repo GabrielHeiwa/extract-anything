@@ -242,3 +242,99 @@ test("endereço da fonte: sai sem o que vem depois de ? ou #; no publico, endere
   }
   assert.equal(fonteCom("https://exemplo.test/issues/1", { sigilo: "publico" }).url, "https://exemplo.test/issues/1");
 });
+
+test("filtro: emoji e outros caracteres fora do plano básico no começo, no meio e no fim do texto", () => {
+  const lista = lerListaDeNomes("Fulano Demo\nAcme Demonstração => (cliente)");
+  // Cada um ocupa 2 posições no texto: emoji, bandeira, emoji com tom de pele, ideograma raro, símbolo musical.
+  const largos = ["😀", "🚀", "🇧🇷", "👍🏽", "𠀋", "𝄞"];
+  for (const x of largos) {
+    const casos: [string, string][] = [
+      [`${x} Reunião: Fulano Demo aprovou o prazo`, `${x} Reunião: (nome removido) aprovou o prazo`],
+      [`${x} Fulano Demo`, `${x} (nome removido)`],
+      [`${x} Deploy aprovado por Fulano Demo`, `${x} Deploy aprovado por (nome removido)`],
+      [`${x}${x}${x} Falei com Fulano Demo.`, `${x}${x}${x} Falei com (nome removido).`],
+      [`Falei ${x} com Fulano Demo ${x} hoje`, `Falei ${x} com (nome removido) ${x} hoje`],
+      [`Falei com Fulano Demo ${x}${x}`, `Falei com (nome removido) ${x}${x}`],
+      [`${x} Fulano Demo ${x} Fulano Demo ${x}`, `${x} (nome removido) ${x} (nome removido) ${x}`],
+      [`${x}Fulano Demo${x}`, `${x}(nome removido)${x}`],
+    ];
+    for (const [texto, esperado] of casos) assert.deepEqual(filtrarNomes(texto, lista), { texto: esperado, trocas: texto.split("Fulano").length - 1 }, texto);
+  }
+  // Letra fora do plano básico que vira letra comum (negrito matemático) continua sendo pega.
+  assert.equal(filtrarNomes("Visto por 𝐅𝐮𝐥𝐚𝐧𝐨 Demo ontem", lista).texto, "Visto por (nome removido) ontem");
+  assert.equal(filtrarNomes("📄 Ata Acme Demonstração", lista).texto, "📄 Ata (cliente)");
+});
+
+test("cartões com emoji: título, resumo público com 12 emoji e nome de arquivo saem limpos", () => {
+  const lista = lerListaDeNomes("Fulano Demo\nAcme Demonstração => (cliente)");
+  const r = {
+    ...registro,
+    titulo: "🚀 Deploy aprovado por Fulano Demo",
+    resumo_publico: `${"🎉".repeat(12)} Fulano Demo fechou o contrato com a outra empresa hoje cedo.`,
+  };
+  const { cartoes, fonte, trocas } = montarCartoes(
+    { ...pedido, escopo: { sigilo: "publico" }, registros: [r], fonte: { ...pedido.fonte, nome: "📄 Ata Acme Demonstração", origem: "ata.pdf" } },
+    lista,
+  );
+  assert.equal(cartoes[0].titulo, "🚀 Deploy aprovado por (nome removido)");
+  assert.equal(cartoes[0].resumo_publico, `${"🎉".repeat(12)} (nome removido) fechou o contrato com a outra empresa hoje cedo.`);
+  assert.equal(fonte.titulo, "📄 Ata (cliente)");
+  assert.equal(trocas, 3);
+});
+
+test("título da fonte que é um endereço: mesmo corte da url; com nome, vai só o site ou um título neutro", () => {
+  const lista = lerListaDeNomes("Fulano Demo\nAcme Demonstração => (cliente)");
+  // Sem sigilo: nível cliente (cliente:acme).
+  const fonteCom = (endereco: string, sigilo?: string) =>
+    montarCartoes({ ...pedido, escopo: sigilo ? { sigilo } : { cliente: "acme" }, fonte: { ...pedido.fonte, nome: endereco, origem: endereco } }, lista).fonte;
+  // Nível cliente: sem token, sem usuário e senha.
+  const comToken = fonteCom("https://exemplo.test/docs/ata?token=valor-ficticio-123&quem=visitante");
+  assert.equal(comToken.titulo, "https://exemplo.test/docs/ata");
+  assert.equal(comToken.url, "https://exemplo.test/docs/ata");
+  const comSenha = fonteCom("https://usuario:senha-ficticia@exemplo.test/docs/ata");
+  assert.equal(comSenha.titulo, "https://exemplo.test/docs/ata");
+  assert.equal(comSenha.url, "https://exemplo.test/docs/ata");
+  // Nome no caminho: o título fica só com o site, em qualquer nível; no publico, a url também não vai.
+  assert.equal(fonteCom("https://exemplo.test/pessoas/fulano-demo/perfil?aba=1").titulo, "exemplo.test");
+  const publico = fonteCom("https://exemplo.test/pessoas/fulano-demo/perfil?aba=1", "publico");
+  assert.equal(publico.titulo, "exemplo.test");
+  assert.equal(publico.url, null);
+  // Caminho que não dá para decodificar: só o site. Nome no site, ou endereço inválido: título neutro.
+  assert.equal(fonteCom("https://exemplo.test/Fulano%20Demo/desconto-100%").titulo, "exemplo.test");
+  assert.equal(fonteCom("https://acme-demonstracao.exemplo.test/x", "publico").titulo, "página web");
+  assert.equal(fonteCom("https://[endereço quebrado").titulo, "página web");
+  for (const f of [comToken, comSenha, publico]) assert.doesNotMatch(JSON.stringify(f), /token|senha-ficticia|fulano/i);
+});
+
+test("referência da fonte: páginas que só mudam depois do ? não viram uma fonte só", () => {
+  const fonteCom = (id: string, origem: string) => montarCartoes({ ...pedido, fonte: { ...pedido.fonte, id, origem } }, nomes).fonte;
+  const um = fonteCom("src-1", "https://exemplo.test/ver?id=1");
+  const dois = fonteCom("src-2", "https://exemplo.test/ver?id=2");
+  assert.equal(um.url, "https://exemplo.test/ver");
+  assert.equal(dois.url, "https://exemplo.test/ver");
+  assert.equal(um.referencia, "extract-anything:src-1");
+  assert.equal(dois.referencia, "extract-anything:src-2");
+  // Rota depois de "#/" ou "#!" e usuário no endereço também separam páginas.
+  assert.equal(fonteCom("src-3", "https://exemplo.test/app#/pedidos/3").referencia, "extract-anything:src-3");
+  assert.equal(fonteCom("src-4", "https://exemplo.test/app#!/pedidos/4").referencia, "extract-anything:src-4");
+  assert.equal(fonteCom("src-5", "https://usuario@exemplo.test/app").referencia, "extract-anything:src-5");
+  // Sem corte, ou só uma âncora na mesma página: a referência é o endereço.
+  assert.equal(fonteCom("src-6", "https://exemplo.test/ver").referencia, "https://exemplo.test/ver");
+  assert.equal(fonteCom("src-7", "https://exemplo.test/ver#secao-2").referencia, "https://exemplo.test/ver");
+});
+
+test("endereço no publico: % solto, codificação dupla e qualquer separador não desligam a conferência", () => {
+  const lista = lerListaDeNomes("Fulano Demo");
+  const urlNoPublico = (origem: string) => montarCartoes({ ...pedido, escopo: { sigilo: "publico" }, fonte: { ...pedido.fonte, origem } }, lista).fonte.url;
+  for (const origem of [
+    "https://exemplo.test/Fulano%20Demo",
+    "https://exemplo.test/Fulano%20Demo/desconto-100%",
+    "https://exemplo.test/outro%20texto/desconto-100%",
+    "https://exemplo.test/Fulano%2520Demo",
+    ...["~", ",", ":", "=", "&", ";", "%2C"].map((s) => `https://exemplo.test/Fulano${s}Demo`),
+  ])
+    assert.equal(urlNoPublico(origem), null, origem);
+  // Sem nome e legível: vai. Um "%" solto sem nada codificado não esconde nada.
+  assert.equal(urlNoPublico("https://exemplo.test/desconto%20de%20natal"), "https://exemplo.test/desconto%20de%20natal");
+  assert.equal(urlNoPublico("https://exemplo.test/desconto-100%/x"), "https://exemplo.test/desconto-100%/x");
+});

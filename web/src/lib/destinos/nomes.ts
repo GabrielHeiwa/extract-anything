@@ -20,7 +20,9 @@
  *  - só o primeiro nome, apelido, abreviação ("Fulano D.") ou plural;
  *  - nome colado ("FulanoDemo", "AcmeApp") ou com hífen, sublinhado ou ponto ("fulano.demo", "acme-demo"),
  *    como logins, e-mails e endereços;
- *  - letras parecidas de outro alfabeto e números no lugar de letras ("Fulan0").
+ *  - letras parecidas de outro alfabeto e números no lugar de letras ("Fulan0");
+ *  - vírgula ou barra entre as palavras ("Fulano/Demo"), marcação HTML no meio ("Fulano&nbsp;Demo", "<br>") e
+ *    hifenização na quebra de linha.
  * O código não sabe se a lista está completa: uma lista com uma linha qualquer já é aceita. Lista ausente ou
  * vazia bloqueia o envio (sem filtro, nada sai), e um nome com menos de 3 letras é recusado, porque trocaria
  * letras soltas do texto.
@@ -73,8 +75,11 @@ function base(texto: string) {
     for (const c of b) {
       if (c === " " && out.endsWith(" ")) continue;
       out += c;
-      pos.push(i);
-      quebra.push(invisivelAntes);
+      // Uma posição por unidade do texto: emoji e outros caracteres fora do plano básico ocupam 2.
+      for (let k = 0; k < c.length; k++) {
+        pos.push(i);
+        quebra.push(k === 0 && invisivelAntes);
+      }
       invisivelAntes = false;
     }
     i += ch.length;
@@ -103,7 +108,7 @@ export function filtrarNomes(texto: string, lista: NomeProibido[]): { texto: str
         trocas++;
         // O texto antes da troca não mudou: a busca segue logo depois dela (a troca pode conter o nome).
         b = base(atual);
-        de = b.texto.indexOf(alvo, de + base(troca).texto.length);
+        de = b.texto.indexOf(alvo, de + Math.max(1, base(troca).texto.length));
       } else de = b.texto.indexOf(alvo, de + 1);
     }
   }
