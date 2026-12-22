@@ -3,14 +3,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { githubFalso, issue } from "./github-fake";
+import { githubFalso, issue, pr } from "./github-fake";
 
 // Banco temporário: DATA_DIR precisa existir antes de lib/config ser carregado.
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "ea-coleta-"));
 const { db } = await import("../db");
 const { createProject, listSources, getSource } = await import("../repo");
 const { coletar } = await import("./collect");
-const { createConnection, getConnectionRow, listItems, toConexao, validarEntrada } = await import("./repo");
+const { createConnection, finishRun, getConnectionRow, listItems, listRuns, MAX_AVISOS, startRun, toConexao, validarEntrada } = await import("./repo");
 const { ConfigInvalida } = await import("./types");
 
 const TOKEN = "token-de-teste-123";
@@ -134,6 +134,47 @@ test("sem token: a coleta falha com a mensagem para a tela", async () => {
   const r = await coletar(connectionId, { fetch: githubFalso([issue(1)]).fetch, env: {} });
   assert.match(r!.erro!, /Falta GITHUB_TOKEN no web\/.env/);
   assert.equal(toConexao(getConnectionRow(connectionId)!).ultima_coleta!.erro, r!.erro);
+});
+
+test("avisos: o que a coleta pulou fica gravado sem o token, e a fonte não entra em estado de erro", async () => {
+  const p = createProject(`Projeto ${Math.random()}`);
+  const { id: connectionId } = createConnection(p.id, {
+    tipo: "github-prs",
+    nome: "Pull requests",
+    config: { repo: "dono/repo", labels: [], estado: "all" },
+    agenda_min: 60,
+  });
+  const [p1, p2] = [pr(1), pr(2)];
+  const gh = githubFalso([p1.issue, p2.issue], {}, { 1: p1.falso, 2: p2.falso });
+  gh.erroEm = { "/repos/dono/repo/pulls/1/files": { status: 500, message: `Falhou com ${TOKEN}` } };
+  const r = await coletar(connectionId, { fetch: gh.fetch, env });
+
+  assert.equal(r!.erro, null);
+  assert.equal(r!.novos, 1);
+  assert.equal(r!.avisos.length, 1);
+  assert.match(r!.avisos[0], /^Pull request #1 pulado: GitHub respondeu 500/);
+  assert.ok(!r!.avisos[0].includes(TOKEN), "token mascarado");
+  const conexao = toConexao(getConnectionRow(connectionId)!);
+  assert.notEqual(conexao.estado, "erro");
+  assert.equal(conexao.ultima_coleta!.ok, true);
+  assert.deepEqual(conexao.ultima_coleta!.avisos, r!.avisos);
+  assert.equal(listSources(p.id).length, 1);
+});
+
+test("avisos: guarda no máximo MAX_AVISOS por coleta e diz quantos ficaram de fora", () => {
+  const { connectionId } = novaFonte();
+  const zero = { novos: 0, atualizados: 0, iguais: 0 };
+  const muitos = startRun(connectionId, new Date().toISOString());
+  finishRun(muitos, zero, null, Array.from({ length: MAX_AVISOS + 5 }, (_, i) => `aviso ${i}`));
+  const nenhum = startRun(connectionId, new Date(Date.now() + 1000).toISOString());
+  finishRun(nenhum, zero, null);
+  const [semAviso, comAvisos] = listRuns(connectionId).map((r) => ({ id: r.id, warnings: r.warnings }));
+  assert.equal(semAviso.id, nenhum);
+  assert.equal(semAviso.warnings, null);
+  const guardados = JSON.parse(comAvisos.warnings!) as string[];
+  assert.equal(guardados.length, MAX_AVISOS);
+  assert.equal(guardados.at(-2), `aviso ${MAX_AVISOS - 2}`);
+  assert.equal(guardados.at(-1), "… e mais 6 aviso(s)");
 });
 
 test("validarEntrada: POST completo e PATCH parcial", () => {

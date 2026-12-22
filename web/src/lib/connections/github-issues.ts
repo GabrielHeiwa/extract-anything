@@ -65,6 +65,16 @@ export function validarConfigGithubIssues(raw: unknown): ConfigGithubIssues {
   return { repo, labels: (labels as string[]).map((l) => l.trim()), estado: estado as ConfigGithubIssues["estado"] };
 }
 
+/** Resposta de erro do GitHub, com o status (quem chama decide se pula o item ou para a coleta). */
+export class ErroDoGithub extends Error {
+  constructor(
+    public status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
 function mensagemDeErro(status: number, caminho: string, detalhe: string) {
   const dica =
     status === 401
@@ -111,7 +121,7 @@ export async function paginas<T>(ctx: ContextoDoColetor, token: string, caminho:
         const body = (await res.json()) as { message?: string };
         if (body.message) detalhe = body.message;
       } catch {}
-      throw new Error(mensagemDeErro(res.status, rotulo, detalhe));
+      throw new ErroDoGithub(res.status, mensagemDeErro(res.status, rotulo, detalhe));
     }
     // Rota de um item só (ex.: um pull request) devolve um objeto: vira uma lista de um.
     const corpo = (await res.json()) as T[] | T;

@@ -1,10 +1,19 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { coletorPasta, FALTA_RAIZ, validarConfigPasta } from "./pasta";
-import { ConfigInvalida } from "./types";
+import {
+  coletorPasta,
+  dentroDaRaiz,
+  FALTA_RAIZ,
+  MAX_ARQUIVOS_NA_PASTA,
+  MAX_MB_POR_ARQUIVO,
+  TIPOS_DA_PASTA,
+  validarConfigPasta,
+} from "./pasta";
+import { ConfigInvalida, ItemIgnorado } from "./types";
 
 // Pastas e arquivos fictícios, criados numa pasta temporária.
 function raizFalsa(arquivos: Record<string, string>) {
@@ -57,7 +66,10 @@ test("coleta: lê só os formatos da ingestão, sem ocultos, em ordem, com subpa
   const c = r.itens[2];
   assert.equal(c.titulo, "contratos/2026/c.pdf");
   assert.deepEqual(c.tags, ["contratos", "2026"]);
-  assert.equal(c.arquivo, path.join(fs.realpathSync(raiz), "contratos", "2026", "c.pdf"));
+  assert.equal(c.arquivo!.ext, "pdf");
+  const fh = await c.arquivo!.abrir();
+  assert.equal((await fh.readFile()).toString(), "%PDF-falso");
+  await fh.close();
   assert.equal(c.conteudo, undefined);
   assert.match(c.atualizado_em, /^\d{4}-\d{2}-\d{2}T/);
   // O endereço da fonte não mostra o caminho do disco, só o caminho dentro da raiz.
@@ -87,6 +99,145 @@ test("segurança: link simbólico não é seguido, nem para arquivo nem para pas
   assert.deepEqual((await listar(".", env)).itens.map((i) => i.id_externo), ["dentro.md"]);
   // Pedir a pasta-atalho direto também não sai da raiz.
   await assert.rejects(listar("atalho", env), /sai da raiz liberada/);
+});
+
+test("validarConfig: recusa pasta oculta como fonte", () => {
+  for (const caminho of [".git", ".segredo", "visivel/.oculta", "...", "atas/.config/x"]) {
+    assert.throws(() => validarConfigPasta({ caminho }), (err: unknown) => err instanceof ConfigInvalida && /pasta oculta/.test(err.problems[0]), caminho);
+  }
+});
+
+test("segurança: link para pasta oculta dentro da raiz também é recusado", async () => {
+  const { raiz, env } = raizFalsa({ ".segredo/a.md": "não", "visivel/b.md": "ok" });
+  fs.symlinkSync(path.join(raiz, ".segredo"), path.join(raiz, "atalho-oculto"));
+  await assert.rejects(listar("atalho-oculto", env), /pasta oculta/);
+});
+
+test("segurança: pasta vizinha com o mesmo começo de nome fica fora da raiz", async () => {
+  const { base, raiz, env } = raizFalsa({ "a.md": "a" });
+  // "liberada-outra" começa com "liberada": comparar só o começo do texto deixaria passar.
+  fs.mkdirSync(path.join(base, "liberada-outra"));
+  fs.writeFileSync(path.join(base, "liberada-outra", "segredo.md"), "fora da raiz");
+  fs.symlinkSync(path.join(base, "liberada-outra"), path.join(raiz, "vizinha"));
+  await assert.rejects(listar("vizinha", env), /sai da raiz liberada/);
+  assert.equal(dentroDaRaiz("/srv/liberada", "/srv/liberada-outra/x"), false);
+  assert.equal(dentroDaRaiz("/srv/liberada", "/srv/liberada/x"), true);
+  assert.equal(dentroDaRaiz("/srv/liberada", "/srv/liberada"), true);
+  assert.equal(dentroDaRaiz("/srv/liberada", "/srv"), false);
+  assert.equal(dentroDaRaiz("/", "/srv/x"), true);
+});
+
+test("ordem: a lista sai em ordem de caminho, seja qual for a ordem do disco", async (t) => {
+  const nomes = ["b.md", "a.md", "sub/d.md", "sub/c.md", "z.md"];
+  const { env } = raizFalsa(Object.fromEntries(nomes.map((n) => [n, n])));
+  // No Linux o Node já devolve a pasta em ordem; em outros sistemas não. Aqui o disco devolve ao contrário.
+  const readdir = fsp.readdir;
+  t.mock.method(fsp, "readdir", async (...args: Parameters<typeof fsp.readdir>) => ((await readdir(...args)) as unknown[]).reverse());
+  const ids = (await listar(".", env)).itens.map((i) => i.id_externo);
+  assert.deepEqual(ids, ["a.md", "b.md", "sub/c.md", "sub/d.md", "z.md"]);
+});
+
+test("teto de arquivos: padrão de 1000, configurável no ambiente, e a coleta para com erro acima dele", async () => {
+  const mil = raizFalsa(Object.fromEntries(Array.from({ length: MAX_ARQUIVOS_NA_PASTA }, (_, i) => [`f${i}.txt`, "x"])));
+  assert.equal((await listar(".", mil.env)).itens.length, MAX_ARQUIVOS_NA_PASTA);
+  fs.writeFileSync(path.join(mil.raiz, "mais-um.txt"), "x");
+  await assert.rejects(listar(".", mil.env), new RegExp(`mais de ${MAX_ARQUIVOS_NA_PASTA} arquivos`));
+
+  const { env } = raizFalsa({ "a.md": "a", "b.md": "b", "c.md": "c" });
+  assert.equal((await listar(".", { ...env, COLETOR_PASTA_MAX_ARQUIVOS: "3" })).itens.length, 3);
+  await assert.rejects(listar(".", { ...env, COLETOR_PASTA_MAX_ARQUIVOS: "2" }), /mais de 2 arquivos/);
+  await assert.rejects(listar(".", { ...env, COLETOR_PASTA_MAX_ARQUIVOS: "0" }), /COLETOR_PASTA_MAX_ARQUIVOS inválido/);
+});
+
+test("teto de tamanho: arquivo acima dele é pulado com aviso, e os outros entram", async () => {
+  const { raiz, env } = raizFalsa({ "pequeno.md": "ok" });
+  fs.writeFileSync(path.join(raiz, "grande.txt"), Buffer.alloc(1.5 * 2 ** 20, "a"));
+  const r = await listar(".", { ...env, COLETOR_PASTA_MAX_MB: "1" });
+  assert.deepEqual(r.itens.map((i) => i.id_externo), ["pequeno.md"]);
+  assert.deepEqual(r.avisos, ["Arquivo grande.txt pulado: passou do teto de 1 MB."]);
+  assert.equal(r.itens[0].arquivo!.maxBytes, 2 ** 20);
+  // Padrão de 50 MB: o de 1,5 MB entra.
+  assert.equal((await listar(".", env)).itens.length, 2);
+  assert.equal(MAX_MB_POR_ARQUIVO, 50);
+  await assert.rejects(listar(".", { ...env, COLETOR_PASTA_MAX_MB: "muito" }), /COLETOR_PASTA_MAX_MB inválido/);
+});
+
+test("tipos: lista configurável no ambiente, só com tipos que a ingestão lê", async () => {
+  const { env } = raizFalsa({ "a.md": "a", "b.TXT": "b", "c.pdf": "c", "d.csv": "d" });
+  const r = await listar(".", { ...env, COLETOR_PASTA_TIPOS: "md, .txt" });
+  assert.deepEqual(r.itens.map((i) => [i.id_externo, i.arquivo!.ext]), [
+    ["a.md", "md"],
+    ["b.TXT", "txt"],
+  ]);
+  assert.ok(TIPOS_DA_PASTA.includes("pdf") && TIPOS_DA_PASTA.includes("csv"));
+  await assert.rejects(listar(".", { ...env, COLETOR_PASTA_TIPOS: "md,exe" }), /COLETOR_PASTA_TIPOS inválido no web\/\.env: exe/);
+});
+
+test("assinatura: muda quando o arquivo muda, e fica igual quando nada muda", async () => {
+  const { raiz, env } = raizFalsa({ "a.md": "um" });
+  const antes = (await listar(".", env)).itens[0].assinatura;
+  assert.equal((await listar(".", env)).itens[0].assinatura, antes);
+  fs.writeFileSync(path.join(raiz, "a.md"), "dois, maior");
+  assert.notEqual((await listar(".", env)).itens[0].assinatura, antes);
+});
+
+test("abrir: arquivo trocado por atalho entre a listagem e a leitura é pulado, sem o caminho do disco", async () => {
+  const { base, raiz, env } = raizFalsa({ "a.md": "dentro", "sub/b.md": "dentro" });
+  fs.mkdirSync(path.join(base, "fora"));
+  fs.writeFileSync(path.join(base, "fora", "a.md"), "SEGREDO DE FORA");
+  fs.writeFileSync(path.join(base, "fora", "b.md"), "SEGREDO DE FORA");
+  const [a, b] = (await listar(".", env)).itens;
+
+  // O próprio arquivo vira um atalho para fora.
+  fs.rmSync(path.join(raiz, "a.md"));
+  fs.symlinkSync(path.join(base, "fora", "a.md"), path.join(raiz, "a.md"));
+  await assert.rejects(a.arquivo!.abrir(), (err: unknown) => {
+    assert.ok(err instanceof ItemIgnorado);
+    assert.equal(err.message, "Arquivo a.md pulado: virou um atalho (link).");
+    return true;
+  });
+
+  // A pasta do arquivo vira um atalho para fora (o nome final não é link: só o descritor mostra onde caiu).
+  fs.rmSync(path.join(raiz, "sub"), { recursive: true });
+  fs.symlinkSync(path.join(base, "fora"), path.join(raiz, "sub"));
+  await assert.rejects(b.arquivo!.abrir(), (err: unknown) => {
+    assert.ok(err instanceof ItemIgnorado);
+    assert.equal(err.message, "Arquivo sub/b.md pulado: saiu da pasta liberada (trocado por um atalho).");
+    return true;
+  });
+});
+
+test("abrir: link físico, arquivo que sumiu e arquivo que virou pasta são pulados", async () => {
+  const { base, raiz, env } = raizFalsa({ "a.md": "a", "b.md": "b", "c.md": "c" });
+  const [a, b, c] = (await listar(".", env)).itens;
+  fs.linkSync(path.join(raiz, "a.md"), path.join(base, "copia-fora.md"));
+  await assert.rejects(a.arquivo!.abrir(), /Arquivo a\.md pulado: tem mais de um nome no disco \(link físico\)/);
+  fs.rmSync(path.join(raiz, "b.md"));
+  await assert.rejects(b.arquivo!.abrir(), /Arquivo b\.md pulado: sumiu durante a coleta\.$/);
+  fs.rmSync(path.join(raiz, "c.md"));
+  fs.mkdirSync(path.join(raiz, "c.md"));
+  await assert.rejects(c.arquivo!.abrir(), /Arquivo c\.md pulado: não é mais um arquivo comum\./);
+});
+
+const comoRoot = process.getuid?.() === 0;
+
+test("permissão: arquivo e subpasta sem leitura viram aviso sem o caminho do disco, e o resto segue", { skip: comoRoot && "root lê tudo" }, async () => {
+  const { raiz, env } = raizFalsa({ "a.md": "a", "fechado.md": "x", "trancada/c.md": "c", "z.md": "z" });
+  fs.chmodSync(path.join(raiz, "fechado.md"), 0o000);
+  fs.chmodSync(path.join(raiz, "trancada"), 0o000);
+  try {
+    const r = await listar(".", env);
+    assert.deepEqual(r.itens.map((i) => i.id_externo), ["a.md", "fechado.md", "z.md"]);
+    assert.deepEqual(r.avisos, ["Subpasta trancada pulada: sem permissão de leitura."]);
+    await assert.rejects(r.itens[1].arquivo!.abrir(), (err: unknown) => {
+      assert.ok(err instanceof ItemIgnorado);
+      assert.equal(err.message, "Arquivo fechado.md pulado: sem permissão de leitura.");
+      return true;
+    });
+  } finally {
+    fs.chmodSync(path.join(raiz, "fechado.md"), 0o644);
+    fs.chmodSync(path.join(raiz, "trancada"), 0o755);
+  }
 });
 
 test("segurança: a raiz precisa estar no ambiente e existir; a pasta precisa existir e ser pasta", async () => {

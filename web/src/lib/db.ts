@@ -134,7 +134,8 @@ CREATE TABLE IF NOT EXISTS connection_runs (
   new_count INTEGER NOT NULL DEFAULT 0,
   updated_count INTEGER NOT NULL DEFAULT 0,
   same_count INTEGER NOT NULL DEFAULT 0,
-  error TEXT
+  error TEXT,
+  warnings TEXT                    -- JSON [texto]: o que a coleta pulou e seguiu (não é erro)
 );
 CREATE INDEX IF NOT EXISTS idx_connection_runs ON connection_runs(connection_id, started_at);
 
@@ -153,6 +154,7 @@ CREATE TABLE IF NOT EXISTS connection_items (
   external_updated_at TEXT NOT NULL,
   superseded_at TEXT,              -- preenchido quando chega uma versão mais nova
   created_at TEXT NOT NULL,
+  signature TEXT,                  -- assinatura barata da origem (tamanho e datas do arquivo): igual = nem lê
   UNIQUE (connection_id, external_id, version)
 );
 CREATE INDEX IF NOT EXISTS idx_connection_items_hash ON connection_items(connection_id, external_id, content_hash);
@@ -219,6 +221,8 @@ const COLUNAS_NOVAS: [tabela: string, coluna: string, ddl: string][] = [
   ["sources", "scope_note", "TEXT"],
   ["connections", "scope_default", "TEXT NOT NULL DEFAULT '{}'"],
   ["connections", "scope_rules", "TEXT NOT NULL DEFAULT '[]'"],
+  ["connection_runs", "warnings", "TEXT"],
+  ["connection_items", "signature", "TEXT"],
 ];
 
 function migrate(conn: Database.Database) {

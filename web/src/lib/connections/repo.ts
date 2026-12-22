@@ -301,13 +301,35 @@ export function startRun(connectionId: string, at: string) {
   return id;
 }
 
-export function finishRun(id: string, counts: { novos: number; atualizados: number; iguais: number }, error: string | null) {
+/** Avisos guardados por coleta: acima disso, o último diz quantos ficaram de fora. */
+export const MAX_AVISOS = 20;
+
+export function finishRun(
+  id: string,
+  counts: { novos: number; atualizados: number; iguais: number },
+  error: string | null,
+  avisos: string[] = [],
+) {
+  const guardados =
+    avisos.length > MAX_AVISOS
+      ? [...avisos.slice(0, MAX_AVISOS - 1), `… e mais ${avisos.length - MAX_AVISOS + 1} aviso(s)`]
+      : avisos;
   db()
     .prepare(
-      `UPDATE connection_runs SET status = ?, finished_at = ?, new_count = ?, updated_count = ?, same_count = ?, error = ?
+      `UPDATE connection_runs SET status = ?, finished_at = ?, new_count = ?, updated_count = ?, same_count = ?, error = ?,
+         warnings = ?
        WHERE id = ?`,
     )
-    .run(error ? "error" : "done", now(), counts.novos, counts.atualizados, counts.iguais, error, id);
+    .run(
+      error ? "error" : "done",
+      now(),
+      counts.novos,
+      counts.atualizados,
+      counts.iguais,
+      error,
+      guardados.length ? JSON.stringify(guardados) : null,
+      id,
+    );
 }
 
 export function listRuns(connectionId: string, limit = 20) {
@@ -325,7 +347,15 @@ export function latestItem(connectionId: string, externalId: string) {
     .get(connectionId, externalId) as ConnectionItemRow | undefined;
 }
 
-export function insertItemVersion(i: Omit<ConnectionItemRow, "id" | "superseded_at" | "created_at">, previousId?: string) {
+/** Guarda a assinatura nova de um item cujo conteúdo não mudou (ex.: arquivo tocado sem mudar nada). */
+export function updateItemSignature(id: string, signature: string | null) {
+  db().prepare("UPDATE connection_items SET signature = ? WHERE id = ?").run(signature, id);
+}
+
+export function insertItemVersion(
+  i: Omit<ConnectionItemRow, "id" | "superseded_at" | "created_at" | "signature"> & { signature?: string | null },
+  previousId?: string,
+) {
   const ts = now();
   const tx = db().transaction(() => {
     if (previousId) {
@@ -341,10 +371,24 @@ export function insertItemVersion(i: Omit<ConnectionItemRow, "id" | "superseded_
     db()
       .prepare(
         `INSERT INTO connection_items (id, connection_id, external_id, version, content_hash, source_id, run_id, title, url, tags,
-           external_updated_at, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           external_updated_at, created_at, signature)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(newId(), i.connection_id, i.external_id, i.version, i.content_hash, i.source_id, i.run_id, i.title, i.url, i.tags, i.external_updated_at, ts);
+      .run(
+        newId(),
+        i.connection_id,
+        i.external_id,
+        i.version,
+        i.content_hash,
+        i.source_id,
+        i.run_id,
+        i.title,
+        i.url,
+        i.tags,
+        i.external_updated_at,
+        ts,
+        i.signature ?? null,
+      );
   });
   tx();
 }
@@ -385,6 +429,7 @@ export function toColeta(r: ConnectionRunRow): Coleta {
     atualizados: r.updated_count,
     iguais: r.same_count,
     erro: r.error,
+    avisos: parseJson<string[]>(r.warnings, []),
   };
 }
 

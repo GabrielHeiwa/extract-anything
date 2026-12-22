@@ -1,7 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { githubFalso, issue, pr } from "./github-fake";
-import { coletorGithubPrs, FALTA_TOKEN_PRS, MAX_ARQUIVOS, MAX_PRS_POR_COLETA, prEmMarkdown, type DetalhesDoPr } from "./github-prs";
+import {
+  coletorGithubPrs,
+  cursorDoItem,
+  FALTA_TOKEN_PRS,
+  MAX_ARQUIVOS,
+  MAX_LIDOS_POR_COLETA,
+  MAX_PRS_POR_COLETA,
+  prEmMarkdown,
+  type DetalhesDoPr,
+} from "./github-prs";
 import { ConfigInvalida } from "./types";
 
 // Repositório, pessoas e pull requests fictícios; nada chama um GitHub de verdade.
@@ -31,23 +40,47 @@ test("coleta: só os pull requests da lista viram itens, com labels em tags", as
   assert.equal(item.atualizado_em, "2026-12-01T12:00:00Z");
   assert.equal(item.arquivo, undefined);
   assert.match(item.conteudo!, /^# PR 1\n/);
-  // O cursor anda também pela issue descartada.
-  assert.equal(r.cursor, "2026-12-03T12:00:00Z");
+  // Cursor composto (data e número): para no último item lido.
+  assert.equal(r.cursor, "2026-12-03T12:00:00Z|0000000003");
+  assert.deepEqual(r.avisos, []);
   for (const c of gh.chamadas) assert.equal(c.headers.authorization, `Bearer ${TOKEN}`);
   const lista = new URL(gh.chamadas[0].url);
   assert.equal(lista.pathname, "/repos/dono/repo/issues");
   assert.equal(lista.searchParams.get("state"), "all");
+  assert.equal(lista.searchParams.get("sort"), "updated");
+  assert.equal(lista.searchParams.get("direction"), "asc");
   assert.equal(lista.searchParams.get("since"), null);
 });
 
+test("coleta: o cursor anda também pela issue descartada depois do último pull request", async () => {
+  const p1 = pr(1);
+  const gh = githubFalso([p1.issue, issue(4)], {}, { 1: p1.falso });
+  const r = await coletorGithubPrs.listarNovos(config, null, ctx(gh));
+  assert.deepEqual(r.itens.map((i) => i.id_externo), ["1"]);
+  assert.equal(r.cursor, "2026-12-04T12:00:00Z|0000000004");
+  // Na próxima coleta nada é novo: nem o PR nem a issue voltam.
+  const proxima = await coletorGithubPrs.listarNovos(config, r.cursor, ctx(gh));
+  assert.deepEqual(proxima.itens, []);
+});
+
+test("coleta: a situação configurada vai para a lista", async () => {
+  const gh = githubFalso([]);
+  const fechados = coletorGithubPrs.validarConfig({ repo: "dono/repo", estado: "closed" });
+  await coletorGithubPrs.listarNovos(fechados, null, ctx(gh));
+  assert.equal(new URL(gh.chamadas[0].url).searchParams.get("state"), "closed");
+});
+
 test("coleta: o cursor e as labels vão para a lista; sem comentário na conversa, não busca a conversa", async () => {
-  const p = pr(5);
+  const p = pr(5, {}, { labels: [{ name: "tipo:feature" }, { name: "time:web" }] });
   const gh = githubFalso([p.issue], {}, { 5: p.falso });
   const comLabel = coletorGithubPrs.validarConfig({ repo: "dono/repo", labels: ["tipo:feature", "time:web"] });
-  await coletorGithubPrs.listarNovos(comLabel, "2026-12-01T00:00:00Z", ctx(gh));
+  const r = await coletorGithubPrs.listarNovos(comLabel, "2026-12-01T00:00:00Z|0000000002", ctx(gh));
+  assert.deepEqual(r.itens.map((i) => i.id_externo), ["5"]);
   const q = new URL(gh.chamadas[0].url).searchParams;
+  // O GitHub só entende a data: o número do cursor é filtrado aqui.
   assert.equal(q.get("since"), "2026-12-01T00:00:00Z");
   assert.equal(q.get("labels"), "tipo:feature,time:web");
+  assert.ok(gh.chamadas.some((c) => c.url.includes("/pulls/5/files")));
   assert.ok(!gh.chamadas.some((c) => c.url.includes("/issues/5/comments")));
 });
 
@@ -72,7 +105,7 @@ test("markdown: descrição, arquivos, revisões, comentários no código e conv
   const md = item.conteudo!;
 
   assert.match(md, /- Pull request: dono\/repo#7 \(mesclado\)/);
-  assert.match(md, /- Branch: feat\/item-7 → dev/);
+  assert.match(md, /- Branch: feat\/item-7 → dev\n- Mesclado em: 2026-12-10T10:00:00Z\n/);
   assert.match(md, /## Descrição\n\nCorrige a fila\.\n\nPasso a passo no corpo\./);
   assert.match(md, /## Arquivos alterados \(2\)\n\n- modified: src\/fila\.ts \(\+10 −2\)\n- renamed: src\/nova\.ts \(antes: src\/velha\.ts\) \(\+0 −0\)/);
   // A revisão pendente e a revisão vazia que só embrulha comentários no código ficam de fora; a ordem é a da data.
@@ -128,19 +161,63 @@ test("arquivos: lista até o teto e diz quantos ficaram de fora", async () => {
   assert.match(item.conteudo!, /- … e mais 7 arquivo\(s\) não listado\(s\)/);
 });
 
-test("teto de pull requests: o resto fica para a próxima coleta pelo cursor", async () => {
+/** Hora fictícia distinta para cada índice (um segundo de diferença). */
+const hora = (i: number) => {
+  const d = (n: number) => String(n).padStart(2, "0");
+  return `2026-12-01T${d(Math.floor(i / 3600))}:${d(Math.floor(i / 60) % 60)}:${d(i % 60)}Z`;
+};
+const comPrs = (prs: ReturnType<typeof pr>[]) => githubFalso(prs.map((p) => p.issue), {}, Object.fromEntries(prs.map((p) => [p.issue.number, p.falso])));
+
+test("teto de pull requests: avisa, e o resto fica para a próxima coleta pelo cursor", async () => {
   const total = MAX_PRS_POR_COLETA + 5;
-  const prs = Array.from({ length: total }, (_, i) =>
-    pr(i + 1, {}, { updated_at: `2026-12-01T${String(Math.floor(i / 60)).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}:00Z` }),
-  );
-  const gh = githubFalso(prs.map((p) => p.issue), {}, Object.fromEntries(prs.map((p) => [p.issue.number, p.falso])));
+  const prs = Array.from({ length: total }, (_, i) => pr(i + 1, {}, { updated_at: hora(i) }));
+  const gh = comPrs(prs);
   const r = await coletorGithubPrs.listarNovos(config, null, ctx(gh));
   assert.equal(r.itens.length, MAX_PRS_POR_COLETA);
-  assert.equal(r.cursor, prs[MAX_PRS_POR_COLETA - 1].issue.updated_at);
-  assert.equal(r.cursor, r.itens.at(-1)!.atualizado_em);
-  // A próxima coleta (since inclusivo) traz o último montado de novo, que a coleta reconhece como igual, e o resto.
+  assert.equal(r.cursor, cursorDoItem(prs[MAX_PRS_POR_COLETA - 1].issue));
+  assert.deepEqual(r.avisos, [`Teto de ${MAX_PRS_POR_COLETA} pull requests por coleta atingido: os demais entram nas próximas coletas.`]);
+  // A próxima coleta traz só o resto, sem repetir o último montado.
   const proxima = await coletorGithubPrs.listarNovos(config, r.cursor, ctx(gh));
-  assert.deepEqual(proxima.itens.map((i) => i.id_externo), prs.slice(MAX_PRS_POR_COLETA - 1).map((p) => String(p.issue.number)));
+  assert.deepEqual(proxima.itens.map((i) => i.id_externo), prs.slice(MAX_PRS_POR_COLETA).map((p) => String(p.issue.number)));
+  assert.deepEqual(proxima.avisos, []);
+});
+
+test("teto de pull requests: mais que o teto com a mesma data não prende a coleta", async () => {
+  const prs = Array.from({ length: MAX_PRS_POR_COLETA + 5 }, (_, i) => pr(i + 1, {}, { updated_at: "2026-12-02T09:00:00Z" }));
+  // A ordem da lista dentro da mesma data não importa: o cursor anda pelo número.
+  const gh = comPrs([...prs].reverse());
+  const vistos: string[] = [];
+  let cursor: string | null = null;
+  for (let rodada = 0; rodada < 3; rodada++) {
+    const r = await coletorGithubPrs.listarNovos(config, cursor, ctx(gh));
+    vistos.push(...r.itens.map((i) => i.id_externo));
+    if (r.cursor) cursor = r.cursor;
+  }
+  assert.deepEqual(vistos, prs.map((p) => String(p.issue.number)));
+  assert.equal(cursor, "2026-12-02T09:00:00Z|0000000055");
+});
+
+test("teto de pull requests: configurável no ambiente, com validação", async () => {
+  const prs = [1, 2, 3].map((n) => pr(n));
+  const r = await coletorGithubPrs.listarNovos(config, null, ctx(comPrs(prs), { ...env, COLETOR_GITHUB_PRS_POR_COLETA: "2" }));
+  assert.deepEqual(r.itens.map((i) => i.id_externo), ["1", "2"]);
+  assert.match(r.avisos![0], /^Teto de 2 pull requests/);
+  for (const valor of ["0", "abc", "501", "2.5"]) {
+    await assert.rejects(
+      coletorGithubPrs.listarNovos(config, null, ctx(comPrs(prs), { ...env, COLETOR_GITHUB_PRS_POR_COLETA: valor })),
+      /COLETOR_GITHUB_PRS_POR_COLETA inválido/,
+      valor,
+    );
+  }
+});
+
+test("teto da lista: lê no máximo 500 itens, avisa e deixa a última data inteira para a próxima", async () => {
+  const issues = Array.from({ length: MAX_LIDOS_POR_COLETA + 100 }, (_, i) => issue(i + 1, { updated_at: hora(i) }));
+  const gh = githubFalso(issues);
+  const r = await coletorGithubPrs.listarNovos(config, null, ctx(gh));
+  assert.equal(gh.chamadas.length, MAX_LIDOS_POR_COLETA / 100);
+  assert.equal(r.cursor, cursorDoItem(issues[MAX_LIDOS_POR_COLETA - 2]));
+  assert.match(r.avisos![0], /passou de 500 itens/);
 });
 
 test("sem token: falha antes de qualquer chamada", async () => {
@@ -150,7 +227,32 @@ test("sem token: falha antes de qualquer chamada", async () => {
   assert.equal(gh.chamadas.length, 0);
 });
 
-test("erro do GitHub vira mensagem clara (pull request sumiu entre a lista e os detalhes)", async () => {
-  const gh = githubFalso([pr(4).issue]);
-  await assert.rejects(coletorGithubPrs.listarNovos(config, null, ctx(gh)), /GitHub respondeu 404/);
+test("PR cujo detalhe falha é pulado com aviso, e os outros entram", async () => {
+  const prs = [1, 2, 3].map((n) => pr(n));
+  const gh = comPrs(prs);
+  delete gh.prs[2]; // sumiu entre a lista e os detalhes
+  gh.erroEm = { "/repos/dono/repo/pulls/3/reviews": { status: 500, message: "Server Error" } };
+  const r = await coletorGithubPrs.listarNovos(config, null, ctx(gh));
+  assert.deepEqual(r.itens.map((i) => i.id_externo), ["1"]);
+  assert.equal(r.avisos!.length, 2);
+  assert.match(r.avisos![0], /^Pull request #2 pulado: GitHub respondeu 404 .*Ele volta a ser lido quando mudar no GitHub\.$/);
+  assert.match(r.avisos![1], /^Pull request #3 pulado: GitHub respondeu 500 /);
+  // O cursor passa dos pulados: a coleta não trava neles.
+  assert.equal(r.cursor, cursorDoItem(prs[2].issue));
+});
+
+test("erro de token, permissão ou limite no detalhe para a coleta inteira", async () => {
+  for (const status of [401, 403, 429]) {
+    const prs = [1, 2].map((n) => pr(n));
+    const gh = comPrs(prs);
+    gh.erroEm = { "/repos/dono/repo/pulls/1": { status, message: "Bloqueado" } };
+    await assert.rejects(coletorGithubPrs.listarNovos(config, null, ctx(gh)), new RegExp(`GitHub respondeu ${status}`), String(status));
+  }
+  // Falha de rede (não é resposta do GitHub) também para.
+  const gh = comPrs([pr(1)]);
+  const semRede = (async (input: string | URL | Request, init?: RequestInit) => {
+    if (String(input).includes("/pulls/")) throw new TypeError("fetch failed");
+    return gh.fetch(input, init);
+  }) as typeof fetch;
+  await assert.rejects(coletorGithubPrs.listarNovos(config, null, { fetch: semRede, env }), /fetch failed/);
 });
