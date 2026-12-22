@@ -170,7 +170,7 @@ test("computador: cria o destino do Booster, confere o mapa e baixa um arquivo p
     await page.getByRole("row").filter({ hasText: "vendas-sul.txt" }).getByText("enviado", { exact: true }).waitFor({ timeout: 30_000 });
     await page.getByRole("row").filter({ hasText: "vendas-norte.txt" }).getByText("enviado", { exact: true }).waitFor({ timeout: 30_000 });
     await arquivos.getByRole("row").filter({ hasText: "cliente=acme, projeto=demo" }).getByText("2 registro(s) de 1 conteúdo(s)").waitFor({ timeout: 15_000 });
-    await arquivos.getByRole("row").filter({ hasText: "projeto=demo, sigilo=publico" }).getByText("Público: 2 nome(s) da lista trocado(s)").waitFor();
+    await arquivos.getByRole("row").filter({ hasText: "projeto=demo, sigilo=publico" }).getByText("Público: os nomes da lista saem trocados no arquivo").waitFor();
 
     const csv = await baixar(page, "Baixar CSV do escopo cliente=acme, projeto=demo");
     assert.equal(csv.nome, "booster-vendas-cliente_acme_projeto_demo.csv");

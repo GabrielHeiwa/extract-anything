@@ -16,8 +16,8 @@ const nomeDoArquivo = (texto: string) =>
 
 /**
  * Arquivos de um destino do Booster Reports.
- *  - sem `escopo`: a lista dos arquivos, um por escopo (quantos conteúdos e registros, e se algo impede a saída);
- *  - `?escopo=<escopo>&formato=csv|json`: o arquivo daquele escopo, no formato que o Booster lê.
+ *  - sem `escopo`: a lista dos arquivos, um por escopo (só contagens, e se algo impede a saída);
+ *  - `?escopo=<escopo>&formato=csv|json`: o arquivo daquele escopo, no formato que o Booster lê. Só ele é montado.
  */
 export const GET = route(async (req, { params }: Params<"id">) => {
   const { id } = await params;
@@ -38,8 +38,8 @@ export const GET = route(async (req, { params }: Params<"id">) => {
     headers: {
       "content-type": formato === "csv" ? "text/csv; charset=utf-8" : "application/json; charset=utf-8",
       "content-disposition": `attachment; filename="${arquivo}"`,
-      "x-registros": String(r.grupo.registros),
-      "x-nomes-trocados": String(r.grupo.trocas),
+      "x-registros": String(r.planilha.linhas.length),
+      "x-nomes-trocados": String(r.planilha.trocas),
     },
   });
 });

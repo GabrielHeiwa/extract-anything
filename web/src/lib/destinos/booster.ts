@@ -12,8 +12,11 @@
  * Segurança:
  *  - Um arquivo por escopo: escopos diferentes nunca saem no mesmo arquivo. O escopo vai em toda linha, na
  *    coluna "Escopo", e vem do conteúdo (decidido em código antes da extração), nunca da resposta.
+ *  - Sigilo fora da lista (publico, kaisen, dominio, privado ou secreto), inclusive escrito de outro jeito
+ *    ("Publico", "público"), bloqueia, como no Galileu: na dúvida, não sai.
  *  - Com sigilo `publico`, toda célula das colunas do modelo passa pelo filtro de nomes (nomes.ts), com a mesma
- *    lista do Galileu (`GALILEU_NOMES_PROIBIDOS_FILE`). Sem lista, o arquivo público não sai.
+ *    lista do Galileu (`GALILEU_NOMES_PROIBIDOS_FILE`), antes do corte de 2.000 caracteres. Sem lista, o arquivo
+ *    público não sai. A coluna "Escopo" sai como está (ela é decidida em código).
  *
  * Módulo puro (sem banco): o envio, a montagem do arquivo e os testes usam as mesmas regras.
  */
@@ -27,9 +30,34 @@ export const COLUNA_DO_ESCOPO = "Escopo";
 /** Limites do leitor do Booster (`schema.ts` e `types.ts`). */
 export const MAX_CELULA = 2000;
 export const MAX_LINHAS = 10000;
+/**
+ * Quanto do texto de uma célula passa pelo filtro antes do corte. Bem acima de 2.000, para um nome que começa
+ * antes do corte ser achado inteiro; um nome só escaparia se tivesse milhares de espaços no meio.
+ */
+export const LIMITE_DO_FILTRO = MAX_CELULA * 10;
+
+/** Os mesmos níveis de sigilo do Galileu (galileu.ts), escritos só assim. */
+export const SIGILOS = ["publico", "kaisen", "dominio", "privado", "secreto"] as const;
 
 /** Sigilo que pede o filtro de nomes em todas as células. */
 export const ehPublico = (escopo: Escopo) => escopo.sigilo === "publico";
+
+/** Por que um conteúdo com este escopo não entra no arquivo, ou null. */
+export function problemaDoEscopo(escopo: Escopo): string | null {
+  if (!formatarEscopo(escopo)) return "conteúdo sem escopo não entra no arquivo";
+  const { sigilo } = escopo;
+  if (sigilo !== undefined && !(SIGILOS as readonly string[]).includes(sigilo))
+    return `sigilo "${sigilo}" não existe (use publico, kaisen, dominio, privado ou secreto): na dúvida, o arquivo não sai`;
+  return null;
+}
+
+/**
+ * O escopo como ele aparece fora do extract-anything: na coluna "Escopo", no nome do arquivo, no cartão e na
+ * nota do envio. Hoje é o escopo inteiro ("cliente=acme, projeto=demo").
+ * Decisão pendente (heiwa): o que um arquivo público mostra quando o escopo tem cliente. Este é o único ponto
+ * a mudar.
+ */
+export const rotuloDoEscopo = (escopo: Escopo) => formatarEscopo(escopo);
 
 /** Lê a lista de nomes do .env. Devolve a lista ou o motivo de não ter (cita só o nome da variável). */
 export function lerNomesDoBooster(env: Record<string, string | undefined> = process.env): { nomes: NomeProibido[] } | { erro: string } {
@@ -51,22 +79,34 @@ export function lerNomesDoBooster(env: Record<string, string | undefined> = proc
 
 const DATA_ISO = /^(\d{4})-(\d{2})-(\d{2})(?:[T ].*)?$/;
 
-/** Um valor do registro como célula do Booster. */
-export function celula(valor: unknown, campo: CampoDoDestino): string {
+function dataValida(ano: string, mes: string, dia: string) {
+  const d = new Date(Date.UTC(Number(ano), Number(mes) - 1, Number(dia)));
+  return d.getUTCFullYear() === Number(ano) && d.getUTCMonth() === Number(mes) - 1 && d.getUTCDate() === Number(dia);
+}
+
+/** Um valor do registro como texto do Booster, ainda sem o corte de 2.000 caracteres. */
+function textoDaCelula(valor: unknown, campo: CampoDoDestino): string {
   if (valor === undefined || valor === null) return "";
   let texto: string;
   if (typeof valor === "number") {
     // Número da resposta: vírgula decimal e sem milhar, que o Booster lê sem ambiguidade ("1.234" seria mil e
-    // duzentos e trinta e quatro para ele).
-    texto = Number.isFinite(valor) ? valor.toLocaleString("pt-BR", { useGrouping: false, maximumFractionDigits: 20 }) : "";
-  } else if (Array.isArray(valor)) texto = valor.map((v) => celula(v, campo)).filter(Boolean).join(", ");
+    // duzentos e trinta e quatro para ele). 15 algarismos, como as planilhas: 0,1 + 0,2 sai "0,3", e -0 sai "0".
+    const n = Number(valor.toPrecision(15)) || 0;
+    texto = Number.isFinite(valor) ? n.toLocaleString("pt-BR", { useGrouping: false, maximumFractionDigits: 20 }) : "";
+  } else if (Array.isArray(valor)) texto = valor.map((v) => textoDaCelula(v, campo)).filter(Boolean).join(", ");
   else texto = String(valor).trim();
   if (campo.tipo === "data") {
+    // Data que não existe ("2026-13-45") sai como veio: o Booster aponta o erro, em vez de ler outra data.
     const m = DATA_ISO.exec(texto);
-    if (m) texto = `${m[3]}/${m[2]}/${m[1]}`;
+    if (m && dataValida(m[1], m[2], m[3])) texto = `${m[3]}/${m[2]}/${m[1]}`;
   }
-  return texto.length > MAX_CELULA ? `${texto.slice(0, MAX_CELULA - 1)}…` : texto;
+  return texto;
 }
+
+const cortar = (texto: string) => (texto.length > MAX_CELULA ? `${texto.slice(0, MAX_CELULA - 1)}…` : texto);
+
+/** Um valor do registro como célula do Booster (sem filtro de nomes). */
+export const celula = (valor: unknown, campo: CampoDoDestino) => cortar(textoDaCelula(valor, campo));
 
 export interface Planilha {
   colunas: string[];
@@ -76,26 +116,37 @@ export interface Planilha {
 }
 
 /**
- * Monta as linhas de um escopo. Com `nomes`, toda célula das colunas do modelo passa pelo filtro; a coluna do
- * escopo não (ela é decidida em código e precisa sair igual em todo arquivo).
+ * Monta as linhas de um escopo. Com `nomes`, toda célula das colunas do modelo passa pelo filtro, antes do corte
+ * de 2.000 caracteres (um nome no ponto do corte não sai pela metade). A coluna do escopo não passa: ela é
+ * decidida em código e precisa sair igual em todo arquivo.
  */
 export function montarPlanilha(campos: CampoDoDestino[], registros: Record<string, unknown>[], escopo: Escopo, nomes?: NomeProibido[]): Planilha {
   let trocas = 0;
-  const textoDoEscopo = formatarEscopo(escopo);
+  const textoDoEscopo = rotuloDoEscopo(escopo);
   const linhas = registros.map((r) => [
     ...campos.map((c) => {
-      const texto = celula(r[c.nome], c);
-      if (!nomes || !texto) return texto;
-      const f = filtrarNomes(texto, nomes);
+      const texto = textoDaCelula(r[c.nome], c);
+      if (!nomes || !texto) return cortar(texto);
+      const f = filtrarNomes(texto.slice(0, LIMITE_DO_FILTRO), nomes);
       trocas += f.trocas;
-      return f.texto.length > MAX_CELULA ? `${f.texto.slice(0, MAX_CELULA - 1)}…` : f.texto;
+      return cortar(f.texto);
     }),
     textoDoEscopo,
   ]);
   return { colunas: [...campos.map((c) => c.titulo), COLUNA_DO_ESCOPO], linhas, trocas };
 }
 
-const celulaCsv = (v: string) => (/[";\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+/**
+ * Valor de uma célula como ele sai no CSV e no JSON. Hoje sai como está.
+ * Decisão pendente (heiwa): neutralizar fórmulas ("=", "+", "-", "@" no começo) para quem abrir o CSV numa
+ * planilha. Este é o único ponto a mudar.
+ */
+const valorDeSaida = (v: string) => v;
+
+const celulaCsv = (bruto: string) => {
+  const v = valorDeSaida(bruto);
+  return /[";\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
+};
 
 /** CSV igual ao `toCsv` do Booster: BOM, ";" e CRLF. */
 export function csvDoBooster(p: Pick<Planilha, "colunas" | "linhas">): string {
@@ -104,7 +155,11 @@ export function csvDoBooster(p: Pick<Planilha, "colunas" | "linhas">): string {
 
 /** JSON com a lista de registros, cada um com as colunas do modelo. */
 export function jsonDoBooster(p: Pick<Planilha, "colunas" | "linhas">): string {
-  return JSON.stringify({ registros: p.linhas.map((l) => Object.fromEntries(p.colunas.map((c, i) => [c, l[i] ?? ""]))) }, null, 2);
+  return JSON.stringify(
+    { registros: p.linhas.map((l) => Object.fromEntries(p.colunas.map((c, i) => [c, valorDeSaida(l[i] ?? "")]))) },
+    null,
+    2,
+  );
 }
 
 export interface ResultadoBooster {
@@ -115,15 +170,16 @@ export interface ResultadoBooster {
 
 /**
  * Job `send` de um destino do Booster: não grava em lugar nenhum, só confere se o registro pode entrar no arquivo
- * (escopo público precisa da lista de nomes). O arquivo é montado na hora do download, sempre com a última
- * extração de cada conteúdo.
+ * (escopo e sigilo conhecidos; escopo público precisa da lista de nomes). O arquivo é montado na hora do download,
+ * sempre com a última extração de cada conteúdo.
  */
 export async function enviarAoBooster(
   pedido: PedidoGalileu,
   campos: CampoDoDestino[],
   env: Record<string, string | undefined> = process.env,
 ): Promise<ResultadoBooster> {
-  if (!formatarEscopo(pedido.escopo)) throw new EnvioBloqueado("conteúdo sem escopo não entra no arquivo");
+  const problema = problemaDoEscopo(pedido.escopo);
+  if (problema) throw new EnvioBloqueado(problema);
   let nomes: NomeProibido[] | undefined;
   if (ehPublico(pedido.escopo)) {
     const lista = lerNomesDoBooster(env);
@@ -131,5 +187,5 @@ export async function enviarAoBooster(
     nomes = lista.nomes;
   }
   const { trocas } = montarPlanilha(campos, pedido.registros, pedido.escopo, nomes);
-  return { ids: [], trocas, nota: `${pedido.registros.length} registro(s) no arquivo do escopo ${formatarEscopo(pedido.escopo)}` };
+  return { ids: [], trocas, nota: `${pedido.registros.length} registro(s) no arquivo do escopo ${rotuloDoEscopo(pedido.escopo)}` };
 }

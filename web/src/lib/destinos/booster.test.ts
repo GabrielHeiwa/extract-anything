@@ -3,7 +3,17 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { celula, csvDoBooster, enviarAoBooster, jsonDoBooster, lerNomesDoBooster, montarPlanilha } from "./booster";
+import {
+  celula,
+  csvDoBooster,
+  enviarAoBooster,
+  jsonDoBooster,
+  lerNomesDoBooster,
+  MAX_CELULA,
+  montarPlanilha,
+  problemaDoEscopo,
+  SIGILOS,
+} from "./booster";
 import { MODELOS_DO_BOOSTER, TIPOS } from "./catalogo";
 import { EnvioBloqueado } from "./galileu";
 import { aplicarMapa, camposDaResposta, sugerirMapa, validarMapa, type CampoDoDestino } from "./mapa";
@@ -230,9 +240,10 @@ test("dataset de exemplo: do envio ao arquivo, um por escopo, igual a docs/desti
 
   const resumo = await (await baixar(d.id)).json();
   assert.deepEqual(resumo.modelo, { id: "vendas", nome: "Vendas com subtotais" });
+  // O resumo (que a tela pede a cada 8 s) só conta: as trocas de nome saem no download.
   assert.deepEqual(resumo.grupos, [
-    { escopo: "cliente=acme, projeto=demo", publico: false, conteudos: 2, registros: 5, trocas: 0, excede: false, bloqueio: null },
-    { escopo: "projeto=demo, sigilo=publico", publico: true, conteudos: 1, registros: 1, trocas: 2, excede: false, bloqueio: null },
+    { escopo: "cliente=acme, projeto=demo", publico: false, conteudos: 2, registros: 5, excede: false, bloqueio: null },
+    { escopo: "projeto=demo, sigilo=publico", publico: true, conteudos: 1, registros: 1, excede: false, bloqueio: null },
   ]);
   assert.equal(resumo.fora, 0);
   assert.equal(resumo.limite, 10000);
@@ -241,13 +252,18 @@ test("dataset de exemplo: do envio ao arquivo, um por escopo, igual a docs/desti
   assert.equal(r.status, 200);
   assert.equal(r.headers.get("content-type"), "text/csv; charset=utf-8");
   assert.equal(r.headers.get("content-disposition"), 'attachment; filename="booster-vendas-cliente_acme_projeto_demo.csv"');
+  assert.equal(r.headers.get("x-registros"), "5");
+  assert.equal(r.headers.get("x-nomes-trocados"), "0");
   // Byte a byte (o text() tiraria o BOM).
   const bytes = Buffer.from(await r.arrayBuffer());
   assert.deepEqual(bytes, fs.readFileSync(EXEMPLO));
   assert.deepEqual([...bytes.subarray(0, 3)], [0xef, 0xbb, 0xbf]);
   assert.doesNotMatch(bytes.toString("utf8"), /Versão antiga|sigilo=publico/);
 
-  const pub = await (await baixar(d.id, `?escopo=${encodeURIComponent("projeto=demo, sigilo=publico")}&formato=json`)).json();
+  const rPub = await baixar(d.id, `?escopo=${encodeURIComponent("projeto=demo, sigilo=publico")}&formato=json`);
+  assert.equal(rPub.headers.get("x-nomes-trocados"), "2");
+  assert.equal(rPub.headers.get("content-disposition"), 'attachment; filename="booster-vendas-projeto_demo_sigilo_publico.json"');
+  const pub = await rPub.json();
   assert.deepEqual(pub.registros, [
     {
       Vendedor: "(nome removido)",
@@ -288,3 +304,133 @@ test("dataset: escopo que não existe é 404, formato errado é 400 e destino do
   assert.equal((await baixar("nao-existe")).status, 404);
 });
 
+
+// ---------- regras que a revisão pediu ----------
+
+const pedidoDe = (escopo: Record<string, string>, registros: Record<string, unknown>[] = [{ vendedor: "Fulano Demo" }]) => ({
+  registros,
+  escopo,
+  fonte: { id: "f1", nome: "vendas.txt", origem: "vendas.txt", tipo: "extract-anything" },
+});
+
+test("sigilo escrito de outro jeito bloqueia o envio, como no Galileu; conteúdo sem escopo também", async () => {
+  for (const sigilo of ["público", "Publico", "PUBLICO", "publica", " publico", "cliente", "toString"]) {
+    assert.match(problemaDoEscopo({ projeto: "demo", sigilo }) ?? "", /não existe/, sigilo);
+    await assert.rejects(
+      enviarAoBooster(pedidoDe({ projeto: "demo", sigilo }), campos("booster-vendas"), comLista),
+      (e) => e instanceof EnvioBloqueado && e.message.includes(`sigilo "${sigilo}" não existe`),
+      sigilo,
+    );
+  }
+  for (const sigilo of SIGILOS) assert.equal(problemaDoEscopo({ projeto: "demo", sigilo }), null, sigilo);
+  for (const sigilo of SIGILOS.filter((s) => s !== "publico")) {
+    const ok = await enviarAoBooster(pedidoDe({ projeto: "demo", sigilo }), campos("booster-vendas"), {});
+    assert.equal(ok.trocas, 0, sigilo);
+  }
+  await assert.rejects(enviarAoBooster(pedidoDe({}), campos("booster-vendas"), comLista), /sem escopo/);
+});
+
+test("corte de 2.000 caracteres: o filtro passa antes, e nenhum pedaço do nome sobra no ponto do corte", () => {
+  const lista = lerNomesDoBooster(comLista);
+  assert.ok("nomes" in lista);
+  // O nome começa em `inicio` (antes, no meio e depois do corte, que fica em 1.999 + "…").
+  for (const inicio of [1984, 1988, 1990, 1992, 1994, 1996, 1998, 2000]) {
+    const texto = `${"x ".repeat(inicio / 2)}Fulano Demo e mais texto`;
+    const p = montarPlanilha(campos("booster-vendas"), [{ produto: texto }], { sigilo: "publico" }, lista.nomes);
+    const c = p.linhas[0][3];
+    assert.equal(c.length, MAX_CELULA, `${inicio}`);
+    assert.ok(c.endsWith("…"), `${inicio}`);
+    assert.doesNotMatch(c, /Fula|Fu…|F…|Demo/, `${inicio}`);
+    assert.equal(p.trocas, 1, `${inicio}`);
+  }
+});
+
+test("sigilo público: o filtro passa também nas colunas de número e de data", () => {
+  const lista = lerNomesDoBooster(comLista);
+  assert.ok("nomes" in lista);
+  const p = montarPlanilha(campos("booster-vendas"), [{ quantidade: "Fulano Demo", data: "Acme Ltda", valor: "R$ 5 (Fulano Demo)" }], { sigilo: "publico" }, lista.nomes);
+  assert.deepEqual([p.linhas[0][1], p.linhas[0][5], p.linhas[0][6]], ["o cliente", "(nome removido)", "R$ 5 ((nome removido))"]);
+  assert.equal(p.trocas, 3);
+});
+
+test("célula: 15 algarismos como as planilhas, -0 vira 0 e data que não existe sai como veio", () => {
+  const numero: CampoDoDestino = { nome: "valor", titulo: "Valor", tipo: "numero", obrigatorio: true };
+  const data: CampoDoDestino = { nome: "data", titulo: "Data", tipo: "data", obrigatorio: true };
+  assert.equal(celula(0.1 + 0.2, numero), "0,3");
+  assert.equal(celula(-0, numero), "0");
+  assert.equal(celula(1e21, numero), "1000000000000000000000");
+  assert.equal(celula(Infinity, numero), "");
+  assert.equal(celula("2026-13-45", data), "2026-13-45");
+  assert.equal(celula("2026-02-30", data), "2026-02-30");
+  assert.equal(celula("2024-02-29", data), "29/02/2024");
+});
+
+async function destinoDeVendas() {
+  process.env.GALILEU_NOMES_PROIBIDOS_FILE = LISTA;
+  const p = repo.createProject(`Vendas ${Math.random()}`, "", SCHEMA_VENDAS);
+  const versao = repo.getVersion(repo.getProject(p.id)!.active_version_id!)!;
+  const d = dest.createDestination(p.id, { tipo: "booster-vendas", nome: "Vendas", enviar_quando: "concluido" });
+  dest.salvarMapa(d, versao.id, dest.mapaDaVersao(d, versao.id)!.sugestao.mapa);
+  const avaliar = () => {
+    for (const r of db().prepare("SELECT id FROM runs WHERE project_id = ? AND status = 'done'").all(p.id) as { id: string }[])
+      envio.avaliarEnviosDaExecucao(r.id);
+  };
+  return { p, versao, d, avaliar };
+}
+
+test("dataset: sigilo que hoje está escrito de outro jeito bloqueia o arquivo, e o envio dele também", async () => {
+  const { p, versao, d, avaliar } = await destinoDeVendas();
+  const certo = conteudo(p.id, versao.id, "certo.txt", { projeto: "demo", sigilo: "publico" }, [VENDA_1[0]]);
+  conteudo(p.id, versao.id, "errado.txt", { projeto: "demo", sigilo: "Publico" }, [VENDA_1[1]]);
+  avaliar();
+  await enviarTudo(d.id);
+  const estados = Object.fromEntries(dest.listSends(d.id).map((e) => [e.conteudo, e.estado]));
+  assert.deepEqual(estados, { "certo.txt": "enviado", "errado.txt": "bloqueado" });
+
+  // Escopo mudado depois do envio para um sigilo que não existe: o arquivo não sai.
+  db().prepare("UPDATE sources SET scope = ? WHERE id = ?").run(JSON.stringify({ projeto: "demo", sigilo: "público" }), certo.fonte.id);
+  const resumo = await (await baixar(d.id)).json();
+  assert.equal(resumo.grupos.length, 1);
+  assert.equal(resumo.grupos[0].publico, false);
+  assert.match(resumo.grupos[0].bloqueio, /sigilo "público" não existe/);
+  const r = await baixar(d.id, `?escopo=${encodeURIComponent("projeto=demo, sigilo=público")}`);
+  assert.equal(r.status, 409);
+});
+
+test("dataset: com duas versões do questionário, o conteúdo entra uma vez, pela extração mais nova", async () => {
+  const { p, versao, d, avaliar } = await destinoDeVendas();
+  const a = conteudo(p.id, versao.id, "a.txt", { cliente: "acme" }, [{ ...VENDA_1[0], produto: "Versão 1" }]);
+  avaliar();
+  await enviarTudo(d.id);
+  const v2 = repo.createVersion(p.id, { ...SCHEMA_VENDAS, title: "Vendas v2" }, "título novo");
+  dest.salvarMapa(d, v2.id, dest.mapaDaVersao(d, v2.id)!.sugestao.mapa);
+  extrair(a.fonte.id, v2.id, [{ ...VENDA_1[0], produto: "Versão 2" }]);
+  avaliar();
+  await enviarTudo(d.id);
+  assert.equal(dest.listSends(d.id).filter((e) => e.estado === "enviado").length, 2);
+
+  const resumo = await (await baixar(d.id)).json();
+  assert.deepEqual(resumo.grupos.map((g: { conteudos: number; registros: number }) => [g.conteudos, g.registros]), [[1, 1]]);
+  const txt = Buffer.from(await (await baixar(d.id, "?escopo=cliente%3Dacme")).arrayBuffer()).toString("utf8");
+  assert.match(txt, /Versão 2/);
+  assert.doesNotMatch(txt, /Versão 1/);
+});
+
+test("dataset: mapa que não fecha mais com a versão tira o conteúdo, e mais de 10.000 linhas liga o aviso", async () => {
+  const { p, versao, d, avaliar } = await destinoDeVendas();
+  const muitas = Array.from({ length: 10001 }, (_, i) => ({ ...VENDA_1[0], cliente: `Mercado ${i}` }));
+  conteudo(p.id, versao.id, "grande.txt", { cliente: "acme" }, muitas);
+  avaliar();
+  await enviarTudo(d.id);
+  const resumo = await (await baixar(d.id)).json();
+  assert.deepEqual(resumo.grupos.map((g: { registros: number; excede: boolean }) => [g.registros, g.excede]), [[10001, true]]);
+  const r = await baixar(d.id, "?escopo=cliente%3Dacme");
+  assert.equal(r.headers.get("x-registros"), "10001");
+
+  const invalido = { itens: [{ destino: "vendedor", origens: ["vendas[].nao_existe"] }], fixos: {} };
+  db().prepare("UPDATE destination_maps SET mapping = ? WHERE destination_id = ?").run(JSON.stringify(invalido), d.id);
+  const depois = await (await baixar(d.id)).json();
+  assert.deepEqual(depois.grupos, []);
+  assert.equal(depois.fora, 1);
+  assert.equal((await baixar(d.id, "?escopo=cliente%3Dacme")).status, 404);
+});

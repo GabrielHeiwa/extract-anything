@@ -275,11 +275,13 @@ do Booster Reports ganha um quarto cartão, Arquivos, entre o mapa e os envios.
   âmbar para o que espera alguém (sem escopo, esperando o mapa, esperando revisão), vermelho para bloqueado e
   erro. O detalhe diz o que destrava o envio; só o erro oferece “Tentar de novo”.
 - **Arquivos (Booster Reports):** um arquivo por escopo, em tabela no computador e lista no celular. O escopo em
-  peso 500; se for público, uma linha de 12px em texto secundário com os nomes trocados (sem badge: não é estado).
+  peso 500; se for público, uma linha de 12px em texto secundário dizendo que os nomes da lista saem trocados
+  (sem badge: não é estado; o número de trocas vai só no download, porque o resumo só conta).
   Contagem de registros e conteúdos em números tabulares. “Baixar CSV” e “Baixar JSON” são links com estilo de
   botão secundário, como Exportar CSV. A coluna Detalhe só aparece quando algum arquivo tem aviso: bloqueio em
-  vermelho falha, passar do limite de linhas do Booster em âmbar. Conteúdo que ficou fora vira uma linha âmbar
-  de 12px com o link “Decidir o escopo”. O texto do cartão diz qual modelo abrir no Booster.
+  vermelho falha (inclusive sigilo escrito de outro jeito), passar do limite de linhas do Booster em âmbar.
+  Conteúdo que ficou fora vira uma linha âmbar de 12px com o link “Decidir o escopo”. O texto do cartão diz qual
+  modelo abrir no Booster.
 - **Mapa, campo numérico:** o detalhe do campo diz “número”, como já diz “lista” e “data AAAA-MM-DD”.
 
 ### Escopo em Fontes conectadas

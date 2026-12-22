@@ -256,7 +256,7 @@ function ArquivosDoBooster({ d, projectId, largo }: { d: Destino; projectId: str
     <span className="grid gap-0.5">
       <span className="font-medium [overflow-wrap:anywhere]">{g.escopo}</span>
       {g.publico && !g.bloqueio && (
-        <span className="muted text-xs">Público: {g.trocas ? `${g.trocas} nome(s) da lista trocado(s)` : "nenhum nome da lista apareceu"}</span>
+        <span className="muted text-xs">Público: os nomes da lista saem trocados no arquivo</span>
       )}
     </span>
   );
@@ -448,7 +448,7 @@ export default function DestinationsPage() {
         <p className="muted mb-4 max-w-3xl text-sm">
           Cada destino recebe as respostas pelo mapa de/para que você conferir. O sigilo e o cliente vêm do escopo do conteúdo, nunca da resposta.
           Antes de gravar no Galileu, os nomes da lista proibida são trocados no título e no resumo público; no arquivo do Booster Reports com
-          escopo público, em todas as colunas.
+          escopo público, em todas as colunas do modelo (a coluna Escopo sai como o escopo do conteúdo).
         </p>
 
         {criando && (
