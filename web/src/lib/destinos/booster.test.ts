@@ -13,6 +13,7 @@ import {
   MAX_CELULA,
   montarPlanilha,
   nomeDoArquivo,
+  nomeNoEscopo,
   problemaDoEscopo,
   SIGILOS,
 } from "./booster";
@@ -569,4 +570,51 @@ test("fórmulas: célula que começa com = + - @ sai neutralizada no CSV e no JS
   const produto = JSON.parse(jsonDoBooster(longa)).registros[0].Produto as string;
   assert.equal(produto.length, MAX_CELULA);
   assert.ok(produto.startsWith("'="));
+});
+
+test("nome da lista no escopo público, em qualquer chave (projeto=acme), bloqueia como o cliente; sem o nome, sai", async () => {
+  const listaAcme = path.join(pasta, "nomes-acme.txt");
+  fs.writeFileSync(listaAcme, "# lista fictícia\nFulano Demo\nAcme\n");
+  const env = { GALILEU_NOMES_PROIBIDOS_FILE: listaAcme };
+  const { nomes } = lerNomesDoBooster(env) as { nomes: Parameters<typeof nomeNoEscopo>[1] };
+  const bloqueado = (e: unknown) => e instanceof EnvioBloqueado && /nome da lista proibida/.test(e.message) && !/acme/i.test(e.message);
+  const comNome: Record<string, string>[] = [
+    { projeto: "acme", sigilo: "publico" },
+    { empresa: "ACME", sigilo: "publico" },
+    { projeto: "acme-vendas", sigilo: "publico" },
+    { area: "Ácme.sul", sigilo: "publico" },
+  ];
+  for (const escopo of comNome) {
+    assert.equal(nomeNoEscopo(escopo, nomes), true, JSON.stringify(escopo));
+    await assert.rejects(enviarAoBooster(pedidoDe(escopo), campos("booster-vendas"), env), bloqueado);
+  }
+  // Nome de duas palavras da lista ("Acme Ltda") escrito com hífen, ponto ou sublinhado no escopo também pega.
+  const ltda = (lerNomesDoBooster(comLista) as { nomes: Parameters<typeof nomeNoEscopo>[1] }).nomes;
+  for (const projeto of ["acme-ltda", "Acme.Ltda", "acme_ltda"]) assert.equal(nomeNoEscopo({ projeto, sigilo: "publico" }, ltda), true, projeto);
+  // Permitido: escopo público sem nome da lista, e o nome num escopo que não é público.
+  assert.equal(nomeNoEscopo({ projeto: "demo", sigilo: "publico" }, nomes), false);
+  assert.equal((await enviarAoBooster(pedidoDe({ projeto: "demo", sigilo: "publico" }), campos("booster-vendas"), env)).trocas, 1);
+  assert.equal((await enviarAoBooster(pedidoDe({ projeto: "acme", sigilo: "kaisen" }), campos("booster-vendas"), env)).trocas, 0);
+
+  // Do envio ao arquivo: o bloqueado não vira arquivo; nome posto no escopo depois do envio dá 409 sem nome de arquivo.
+  const { p, versao, d, avaliar } = await destinoDeVendas();
+  process.env.GALILEU_NOMES_PROIBIDOS_FILE = listaAcme;
+  conteudo(p.id, versao.id, "outra-chave.txt", { projeto: "acme", sigilo: "publico" }, [VENDA_1[0]]);
+  const certo = conteudo(p.id, versao.id, "demo-publico.txt", { projeto: "demo", sigilo: "publico" }, [VENDA_1[1]]);
+  avaliar();
+  await enviarTudo(d.id);
+  const envios = dest.listSends(d.id);
+  assert.deepEqual(Object.fromEntries(envios.map((e) => [e.conteudo, e.estado])), { "outra-chave.txt": "bloqueado", "demo-publico.txt": "enviado" });
+  assert.doesNotMatch(envios.map((e) => e.nota).join("\n"), /acme/i);
+  const resumo = await (await baixar(d.id)).json();
+  assert.deepEqual(resumo.grupos.map((g: { escopo: string; bloqueio: string | null }) => [g.escopo, g.bloqueio]), [["projeto=demo, sigilo=publico", null]]);
+  assert.equal((await baixar(d.id, `?escopo=${encodeURIComponent("projeto=demo, sigilo=publico")}`)).status, 200);
+
+  db().prepare("UPDATE sources SET scope = ? WHERE id = ?").run(JSON.stringify({ projeto: "acme", sigilo: "publico" }), certo.fonte.id);
+  const depois = await (await baixar(d.id)).json();
+  assert.match(depois.grupos[0].bloqueio, /nome da lista proibida/);
+  const r = await baixar(d.id, `?escopo=${encodeURIComponent("projeto=acme, sigilo=publico")}`);
+  assert.equal(r.status, 409);
+  assert.equal(r.headers.get("content-disposition"), null);
+  process.env.GALILEU_NOMES_PROIBIDOS_FILE = LISTA;
 });

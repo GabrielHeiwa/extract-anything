@@ -279,7 +279,7 @@ do Booster Reports ganha um quarto cartão, Arquivos, entre o mapa e os envios.
   (sem badge: não é estado; o número de trocas vai só no download, porque o resumo só conta).
   Contagem de registros e conteúdos em números tabulares. “Baixar CSV” e “Baixar JSON” são links com estilo de
   botão secundário, como Exportar CSV. A coluna Detalhe só aparece quando algum arquivo tem aviso: bloqueio em
-  vermelho falha (inclusive sigilo escrito de outro jeito ou público com cliente),
+  vermelho falha (sigilo escrito de outro jeito, ou público com cliente ou com nome da lista no escopo),
   passar do limite de linhas do Booster em âmbar.
   Conteúdo que ficou fora vira uma linha âmbar de 12px com o link “Decidir o escopo”; conteúdo com extração nova
   ainda não enviada vira outra linha âmbar de 12px que manda olhar Envios. O texto do cartão diz qual modelo

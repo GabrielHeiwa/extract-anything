@@ -14,7 +14,16 @@ import { formatarEscopo, type Escopo } from "../connections/escopo";
 import { db } from "../db";
 import { getSource, getVersion, loadQuestionnaire, scopeOf } from "../repo";
 import type { Run } from "../types";
-import { ehPublico, lerNomesDoBooster, MAX_LINHAS, montarPlanilha, problemaDoEscopo, type Planilha } from "./booster";
+import {
+  ehPublico,
+  lerNomesDoBooster,
+  MAX_LINHAS,
+  montarPlanilha,
+  NOME_NO_ESCOPO,
+  nomeNoEscopo,
+  problemaDoEscopo,
+  type Planilha,
+} from "./booster";
 import { TIPOS } from "./catalogo";
 import { respostaDaExecucao, vale } from "./envio";
 import { aplicarMapa, camposDaResposta, validarMapa, type Mapa } from "./mapa";
@@ -137,6 +146,7 @@ function bloqueioDo(escopo: Escopo, lista: () => ReturnType<typeof lerNomesDoBoo
   if (ehPublico(escopo)) {
     const l = lista();
     if ("erro" in l) return l.erro;
+    if (nomeNoEscopo(escopo, l.nomes)) return NOME_NO_ESCOPO;
   }
   return null;
 }

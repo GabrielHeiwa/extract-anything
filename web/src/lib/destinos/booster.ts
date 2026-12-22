@@ -18,7 +18,8 @@
  *    nenhum nome de cliente chega a um arquivo público (coluna Escopo, nome do arquivo ou link de download).
  *  - Com sigilo `publico`, toda célula das colunas do modelo passa pelo filtro de nomes (nomes.ts), com a mesma
  *    lista do Galileu (`GALILEU_NOMES_PROIBIDOS_FILE`), antes do corte de 2.000 caracteres. Sem lista, o arquivo
- *    público não sai. A coluna "Escopo" sai como está (ela é decidida em código).
+ *    público não sai. A coluna "Escopo" sai como está (ela é decidida em código); por isso um escopo público com
+ *    um nome da lista em qualquer chave ("projeto=acme") bloqueia, pela mesma regra do cliente (nomeNoEscopo).
  *  - Célula que começaria uma fórmula na planilha ("=", "+", "-", "@", tab, CR) sai neutralizada (formula.ts).
  *
  * Módulo puro (sem banco): o envio, a montagem do arquivo e os testes usam as mesmas regras.
@@ -61,9 +62,20 @@ export function problemaDoEscopo(escopo: Escopo): string | null {
 /**
  * O escopo como ele aparece fora do extract-anything: na coluna "Escopo", no nome do arquivo, no cartão e na
  * nota do envio. É o escopo inteiro ("cliente=acme, projeto=demo"): um arquivo público nunca tem cliente
- * (problemaDoEscopo), então nenhum nome de cliente sai num arquivo público.
+ * (problemaDoEscopo) nem nome da lista (nomeNoEscopo), então nenhum dos dois sai num arquivo público.
  */
 export const rotuloDoEscopo = (escopo: Escopo) => formatarEscopo(escopo);
+
+export const NOME_NO_ESCOPO =
+  "escopo público com um nome da lista proibida: troque o sigilo ou o escopo, e o arquivo sai (um arquivo público não leva esse nome)";
+
+/**
+ * Se o rótulo do escopo tem um nome da lista, em qualquer chave ou valor ("projeto=acme", "empresa=ACME"). Hífen,
+ * ponto, sublinhado e barra contam como espaço aqui, para "acme-vendas" e "acme.sul" também pegarem. O nome
+ * colado em outra palavra ("acmeapp") não pega, como no filtro (nomes.ts).
+ */
+export const nomeNoEscopo = (escopo: Escopo, nomes: NomeProibido[]) =>
+  filtrarNomes(rotuloDoEscopo(escopo).replace(/[-_./\\]+/g, " "), nomes).trocas > 0;
 
 /**
  * Nome do arquivo de um escopo: legível e com um pedaço do hash do escopo, para dois escopos que viram o mesmo
@@ -205,6 +217,7 @@ export async function enviarAoBooster(
   if (ehPublico(pedido.escopo)) {
     const lista = lerNomesDoBooster(env);
     if ("erro" in lista) throw new EnvioBloqueado(lista.erro);
+    if (nomeNoEscopo(pedido.escopo, lista.nomes)) throw new EnvioBloqueado(NOME_NO_ESCOPO);
     nomes = lista.nomes;
   }
   const { trocas } = montarPlanilha(campos, pedido.registros, pedido.escopo, nomes);
