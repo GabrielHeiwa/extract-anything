@@ -3,8 +3,10 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { EscopoDoConteudo } from "@/components/escopo-do-conteudo";
 import { useJson } from "@/components/hooks";
 import { Badge, Card, ConfidenceBadge, ErrorBox, formatValue, statusLabel } from "@/components/ui";
+import type { Escopo } from "@/lib/connections/escopo";
 import type { QuestionStats } from "@/lib/dashboard";
 import { byAttention, filterRows, needsReview, type RowFilter } from "@/lib/review";
 
@@ -17,6 +19,7 @@ interface Dashboard {
     sourceStatus: Record<string, number>;
     tokens: { input: number; output: number };
     review: { low: number; medium: number; total: number };
+    semEscopo: number;
   };
   questions: QuestionStats[];
   table: {
@@ -25,6 +28,8 @@ interface Dashboard {
       sourceId: string;
       name: string;
       kind: string;
+      escopo: Escopo | null;
+      escopoEstado: string | null;
       values: Record<string, { status: string; value: unknown; confidence: string | null; reviewed: boolean } | null>;
     }[];
   };
@@ -254,9 +259,23 @@ export default function DashboardPage() {
             ))}
           </select>
         </label>
-        <a className="btn" href={`/api/projects/${id}/export?versionId=${versionId}`}>
-          Exportar CSV
-        </a>
+        <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
+          {t.semEscopo > 0 && (
+            <p className="text-xs text-warn" id="aviso-sem-escopo">
+              {t.semEscopo === 1 ? "1 conteúdo sem escopo fica fora" : `${t.semEscopo} conteúdos sem escopo ficam fora`} da exportação.{" "}
+              <Link href={`/projects/${id}/connections#precisam-de-escopo`} className="underline underline-offset-2">
+                Decidir o escopo
+              </Link>
+            </p>
+          )}
+          <a
+            className="btn"
+            href={`/api/projects/${id}/export?versionId=${versionId}`}
+            aria-describedby={t.semEscopo > 0 ? "aviso-sem-escopo" : undefined}
+          >
+            Exportar CSV
+          </a>
+        </div>
       </div>
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
@@ -322,6 +341,7 @@ export default function DashboardPage() {
                       <Link href={`/projects/${id}/sources/${r.sourceId}`} className="font-medium hover:underline">
                         {r.name}
                       </Link>
+                      <EscopoDoConteudo escopo={r.escopo} estado={r.escopoEstado} />
                     </td>
                     {data.table.columns.map((c) => {
                       const a = r.values[c.key];

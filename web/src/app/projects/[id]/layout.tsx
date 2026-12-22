@@ -59,7 +59,13 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
               href={t.href}
               aria-current={isActive(t.href) ? "page" : undefined}
               ref={(el) => {
-                if (el && isActive(t.href)) el.scrollIntoView({ block: "nearest", inline: "nearest" });
+                // Só a faixa de abas deve rolar. O conteúdo pode estar numa pendência abaixo.
+                const nav = el?.parentElement;
+                if (!el || !nav || !isActive(t.href)) return;
+                const aba = el.getBoundingClientRect();
+                const faixa = nav.getBoundingClientRect();
+                if (aba.left < faixa.left) nav.scrollLeft += aba.left - faixa.left;
+                else if (aba.right > faixa.right) nav.scrollLeft += aba.right - faixa.right;
               }}
               className={`shrink-0 whitespace-nowrap border-b-2 px-4 py-2 text-sm focus-visible:[outline-offset:-2px] ${
                 isActive(t.href) ? "border-[var(--accent)] font-semibold" : "muted border-transparent"

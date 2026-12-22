@@ -38,9 +38,17 @@ export interface Source {
   sha256: string | null;
   status: SourceStatus;
   error: string | null;
+  /** JSON { chave: valor }, gravado por código antes do modelo (lib/connections/escopo.ts). */
+  scope: string | null;
+  /** null = conteúdo enviado à mão (fora das regras de escopo das fontes conectadas). */
+  scope_status: ScopeStatus | null;
+  /** De onde veio o escopo, ou por que o item precisa de escopo. */
+  scope_note: string | null;
   created_at: string;
   updated_at: string;
 }
+
+export type ScopeStatus = "resolved" | "needs_scope";
 
 export interface Segment {
   loc: string;

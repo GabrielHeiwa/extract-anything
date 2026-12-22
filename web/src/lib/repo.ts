@@ -1,5 +1,6 @@
 /** Acesso a dados (SQLite). */
-import { db, newId, now, parseJson } from "./db";
+import type { Escopo } from "./connections/escopo";
+import { ESCOPO_DO_ENVIO_MANUAL, db, newId, now, parseJson } from "./db";
 import { parseQuestionnaire, type Questionnaire } from "./questionnaire";
 import type {
   AnswerRow,
@@ -8,6 +9,7 @@ import type {
   Run,
   RunMode,
   SchemaVersion,
+  ScopeStatus,
   Segment,
   Source,
   SourceKind,
@@ -122,16 +124,57 @@ export function insertSource(s: {
   mime?: string | null;
   size?: number | null;
   sha256?: string | null;
+  /**
+   * Escopo decidido por código na coleta. Vai no mesmo INSERT: o conteúdo já nasce com ele, antes de qualquer extração.
+   * Sem ele (upload manual ou site), o conteúdo nasce em "precisa de escopo" e fica fora do CSV até alguém decidir.
+   */
+  scope?: { status: ScopeStatus; escopo: Escopo | null; note: string };
 }): Source {
   const id = s.id ?? newId();
   const ts = now();
+  const scope = s.scope ?? { status: "needs_scope", escopo: null, note: ESCOPO_DO_ENVIO_MANUAL };
   db()
     .prepare(
-      `INSERT INTO sources (id, project_id, kind, name, origin, file_path, mime, size, sha256, status, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)`,
+      `INSERT INTO sources (id, project_id, kind, name, origin, file_path, mime, size, sha256, status,
+         scope, scope_status, scope_note, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?)`,
     )
-    .run(id, s.projectId, s.kind, s.name, s.origin, s.filePath ?? null, s.mime ?? null, s.size ?? null, s.sha256 ?? null, ts, ts);
+    .run(
+      id,
+      s.projectId,
+      s.kind,
+      s.name,
+      s.origin,
+      s.filePath ?? null,
+      s.mime ?? null,
+      s.size ?? null,
+      s.sha256 ?? null,
+      scope.escopo ? JSON.stringify(scope.escopo) : null,
+      scope.status,
+      scope.note,
+      ts,
+      ts,
+    );
   return getSource(id)!;
+}
+
+/**
+ * Decisão humana do escopo de um item que ficou em "precisa de escopo". Só vale para item pendente:
+ * devolve false se o item não existe ou já tem escopo. O modelo nunca chega aqui.
+ */
+export function decideScope(sourceId: string, escopo: Escopo, note: string): boolean {
+  const r = db()
+    .prepare(
+      `UPDATE sources SET scope = ?, scope_status = 'resolved', scope_note = ?, updated_at = ?
+       WHERE id = ? AND scope_status = 'needs_scope'`,
+    )
+    .run(JSON.stringify(escopo), note, now(), sourceId);
+  return r.changes > 0;
+}
+
+/** Escopo gravado no conteúdo, já lido do JSON. */
+export function scopeOf(s: Pick<Source, "scope">): Escopo | null {
+  return s.scope ? parseJson<Escopo>(s.scope, {}) : null;
 }
 
 export function updateSource(id: string, fields: Partial<Pick<Source, "status" | "error" | "sha256" | "name">>) {
