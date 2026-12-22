@@ -1,7 +1,7 @@
 /** Fila de jobs simples sobre o SQLite (sem Redis). Um único worker consome. */
 import { db, newId, now, parseJson } from "./db";
 
-export type JobType = "normalize" | "extract";
+export type JobType = "normalize" | "extract" | "send";
 export const MAX_ATTEMPTS = 3;
 
 export interface Job<P = Record<string, unknown>> {

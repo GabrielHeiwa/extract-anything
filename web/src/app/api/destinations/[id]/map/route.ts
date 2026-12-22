@@ -1,3 +1,4 @@
+import { avaliarEnviosDoDestino } from "@/lib/destinos/envio";
 import { getDestinationRow, mapaDaVersao, salvarMapa } from "@/lib/destinos/repo";
 import { fail, ok, route, type Params } from "@/lib/http";
 import { getProject } from "@/lib/repo";
@@ -27,5 +28,7 @@ export const PUT = route(async (req, { params }: Params<"id">) => {
   const versao = versaoDe(req, d.project_id);
   if (!versao) return fail(404, "Versão do questionário não encontrada");
   salvarMapa(d, versao, await req.json());
+  // Mapa conferido: as respostas prontas desta versão (e as que esperavam o mapa) entram na fila.
+  avaliarEnviosDoDestino(d.id);
   return ok(mapaDaVersao(d, versao));
 });

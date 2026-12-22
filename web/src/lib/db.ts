@@ -94,7 +94,7 @@ CREATE INDEX IF NOT EXISTS idx_answers_reuse ON answers(source_id, definition_ha
 
 CREATE TABLE IF NOT EXISTS jobs (
   id TEXT PRIMARY KEY,
-  type TEXT NOT NULL,              -- normalize | extract
+  type TEXT NOT NULL,              -- normalize | extract | send
   payload TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'queued',
   attempts INTEGER NOT NULL DEFAULT 0,

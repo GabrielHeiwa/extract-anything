@@ -10,6 +10,7 @@
  */
 import { MAX_CONTENT_CHARS, QUESTIONS_PER_CALL } from "../config";
 import { now, parseJson } from "../db";
+import { avaliarEnviosDaExecucao } from "../destinos/envio";
 import { isActive, layers, type Question } from "../questionnaire";
 import {
   findReusableAnswer,
@@ -212,5 +213,11 @@ export async function runExtraction(runId: string): Promise<void> {
       stats: JSON.stringify(stats),
     });
     throw err;
+  }
+  // Fora do try: um problema ao decidir o envio aos destinos não desfaz a execução.
+  try {
+    avaliarEnviosDaExecucao(runId);
+  } catch (err) {
+    console.error(`envio aos destinos da execução ${runId.slice(0, 8)}: ${(err as Error).message}`);
   }
 }

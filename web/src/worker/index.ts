@@ -2,6 +2,7 @@
  * Worker: consome a fila do SQLite.
  *  - normalize: 1 por vez (GPU/Docling no serviço de ingestão)
  *  - extract: até EXTRACT_CONCURRENCY em paralelo (chamadas à OpenAI)
+ *  - send: 1 por vez (envio das respostas aos destinos, lib/destinos)
  */
 import path from "node:path";
 import type { Job, JobType } from "../lib/queue";
@@ -19,6 +20,7 @@ const { extract, normalizeSource } = await import("../lib/pipeline");
 const { updateSource } = await import("../lib/repo");
 const { CICLO_MS, cicloDaAgenda } = await import("../lib/connections/scheduler");
 const { releaseStaleCollections } = await import("../lib/connections/repo");
+const { executarEnvio } = await import("../lib/destinos/envio");
 
 const IDLE_MS = 1000;
 let stopping = false;
@@ -26,6 +28,7 @@ let stopping = false;
 async function handle(job: Job) {
   if (job.type === "normalize") await normalizeSource(String(job.payload.sourceId));
   else if (job.type === "extract") await extract(String(job.payload.runId));
+  else if (job.type === "send") await executarEnvio(String(job.payload.sendId));
 }
 
 async function loop(type: JobType, name: string) {
@@ -80,5 +83,6 @@ process.on("SIGTERM", () => (stopping = true));
 await Promise.all([
   agenda(),
   loop("normalize", "normalize"),
+  loop("send", "send"),
   ...Array.from({ length: EXTRACT_CONCURRENCY }, (_, i) => loop("extract", `extract-${i + 1}`)),
 ]);
