@@ -92,7 +92,8 @@ export interface Stack {
   stop: () => Promise<void>;
 }
 
-export async function startStack(opts: { openaiUrl: string }): Promise<Stack> {
+/** `env` acrescenta ou troca variáveis (ex.: a configuração de um destino). */
+export async function startStack(opts: { openaiUrl: string; env?: Record<string, string | undefined> }): Promise<Stack> {
   if (!fs.existsSync(path.join(WEB_DIR, ".next", "BUILD_ID"))) {
     throw new Error("Build de produção não encontrado: rode `npm run build` antes de `npm run test:e2e`.");
   }
@@ -114,6 +115,7 @@ export async function startStack(opts: { openaiUrl: string }): Promise<Stack> {
     WHISPER_MODEL: "tiny",
     WHISPER_DEVICE: "cpu",
     WHISPER_COMPUTE: "int8",
+    ...opts.env,
   };
 
   const bin = (name: string) => path.join(WEB_DIR, "node_modules", ".bin", name);
