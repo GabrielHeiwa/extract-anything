@@ -15,6 +15,7 @@ import { enqueue } from "../queue";
 import { answersForRun, getRun, getSource, getVersion, loadQuestionnaire, scopeOf } from "../repo";
 import { needsReview } from "../review";
 import type { Run, Source } from "../types";
+import { enviarAoBooster } from "./booster";
 import { TIPOS, type TipoDeDestino } from "./catalogo";
 import { EnvioBloqueado, enviarAoGalileu, type PedidoGalileu, type ResultadoGalileu } from "./galileu";
 import { aplicarMapa, camposDaResposta, validarMapa } from "./mapa";
@@ -55,7 +56,7 @@ function marcar(id: string, estado: EstadoDoEnvio, extra: { nota?: string | null
 }
 
 /** É a execução concluída mais recente deste conteúdo nesta versão, e o conteúdo não foi substituído? */
-function vale(run: Run) {
+export function vale(run: Run) {
   const r = db()
     .prepare(
       `SELECT id FROM runs WHERE source_id = ? AND version_id = ? AND status = 'done'
@@ -132,12 +133,35 @@ export function tentarDeNovo(destinationId: string, sendId: string): boolean {
   return true;
 }
 
-export type Enviadores = Record<TipoDeDestino, (p: PedidoGalileu) => Promise<ResultadoGalileu>>;
+/** O que o enviador devolve. `nota` troca o texto padrão ("N registro(s) gravado(s)"). */
+export type ResultadoDoEnvio = Pick<ResultadoGalileu, "ids" | "trocas"> & { nota?: string };
+export type Enviadores = Record<TipoDeDestino, (p: PedidoGalileu) => Promise<ResultadoDoEnvio>>;
 
-const ENVIADORES: Enviadores = { galileu: (p) => enviarAoGalileu(p) };
+const paraOBooster = (tipo: TipoDeDestino) => (p: PedidoGalileu) => enviarAoBooster(p, TIPOS[tipo].campos);
 
-/** Job `send`: confere de novo, monta os registros pelo mapa e grava no destino. */
-export async function executarEnvio(sendId: string, enviadores: Enviadores = ENVIADORES) {
+const ENVIADORES: Enviadores = {
+  galileu: (p) => enviarAoGalileu(p),
+  "booster-romaneio": paraOBooster("booster-romaneio"),
+  "booster-contracheque": paraOBooster("booster-contracheque"),
+  "booster-vendas": paraOBooster("booster-vendas"),
+  "booster-resumo": paraOBooster("booster-resumo"),
+};
+
+/** As respostas de uma execução, por pergunta (só as respondidas), como o mapa lê. */
+export function respostaDaExecucao(runId: string): Record<string, unknown> {
+  return Object.fromEntries(
+    answersForRun(runId)
+      .filter((a) => a.status === "answered")
+      .map((a) => [a.question_key, parseJson<unknown>(a.value, null)]),
+  );
+}
+
+/**
+ * Job `send`: confere de novo, monta os registros pelo mapa e grava no destino. Os testes trocam só os
+ * enviadores que usam; os outros tipos seguem com o de verdade.
+ */
+export async function executarEnvio(sendId: string, trocados: Partial<Enviadores> = {}) {
+  const enviadores: Enviadores = { ...ENVIADORES, ...trocados };
   const s = db().prepare("SELECT * FROM destination_sends WHERE id = ?").get(sendId) as SendRow | undefined;
   if (!s || (s.status !== "na_fila" && s.status !== "erro")) return;
   const d = getDestinationRow(s.destination_id);
@@ -151,11 +175,7 @@ export async function executarEnvio(sendId: string, enviadores: Enviadores = ENV
   const campos = camposDaResposta(loadQuestionnaire(getVersion(run.version_id)!));
   const mapa = getMapaSalvo(d.id, run.version_id)!.mapa;
   // A API só salva mapa válido; confere de novo porque o banco local pode ter sido mexido por fora.
-  const resposta = Object.fromEntries(
-    answersForRun(run.id)
-      .filter((a) => a.status === "answered")
-      .map((a) => [a.question_key, parseJson<unknown>(a.value, null)]),
-  );
+  const resposta = respostaDaExecucao(run.id);
   let registros: ReturnType<typeof aplicarMapa>;
   try {
     const problemas = validarMapa(TIPOS[d.type].campos, campos, mapa);
@@ -171,7 +191,7 @@ export async function executarEnvio(sendId: string, enviadores: Enviadores = ENV
       escopo: scopeOf(source)!,
       fonte: { id: source.id, nome: source.name, origem: source.origin, tipo: ORIGEM },
     });
-    const partes = [registros.length ? `${r.ids.length} registro(s) gravado(s)` : "nenhum registro na resposta"];
+    const partes = [!registros.length ? "nenhum registro na resposta" : (r.nota ?? `${r.ids.length} registro(s) gravado(s)`)];
     if (r.trocas) partes.push(`${r.trocas} nome(s) trocado(s)`);
     marcar(s.id, "enviado", { nota: partes.join("; "), registros: registros.length, ids: r.ids, enviado: true });
   } catch (err) {

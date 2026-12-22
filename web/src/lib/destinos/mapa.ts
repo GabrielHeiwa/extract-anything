@@ -33,10 +33,13 @@ export interface CampoDaResposta {
 export interface CampoDoDestino {
   nome: string;
   titulo: string;
-  tipo: "texto" | "lista" | "data";
+  /** `numero`: número da resposta fica número no registro (o destino formata). */
+  tipo: "texto" | "lista" | "data" | "numero";
   obrigatorio: boolean;
   /** Valores aceitos (ex.: o tipo do cartão). */
   valores?: string[];
+  /** Outros nomes do campo, já sem acento e minúsculos, além dos da lista geral. */
+  sinonimos?: string[];
   juntaVarios?: boolean;
   protegido?: boolean;
 }
@@ -119,6 +122,7 @@ function sugerirNoGrupo(destino: CampoDoDestino[], campos: CampoDaResposta[], fi
   const motivos: Record<string, Motivo> = {};
   const livres = new Set(campos.map((c) => c.caminho));
   const abertos = destino.filter((d) => !d.protegido && !(d.nome in fixos));
+  const sinonimos = (d: CampoDoDestino) => [...(SINONIMOS[normalizarNome(d.nome)] ?? []), ...(d.sinonimos ?? [])];
   const pegar = (d: CampoDoDestino, motivo: Motivo, casa: (chave: string) => boolean, todos = false) => {
     if (origens.get(d.nome)!.length) return;
     const achados = [...livres].filter((c) => casa(normalizarNome(ultimoTrecho(c))));
@@ -129,10 +133,10 @@ function sugerirNoGrupo(destino: CampoDoDestino[], campos: CampoDaResposta[], fi
     }
   };
   for (const d of abertos) pegar(d, "nome", (k) => k === normalizarNome(d.nome));
-  for (const d of abertos) pegar(d, "sinonimo", (k) => (SINONIMOS[normalizarNome(d.nome)] ?? []).includes(k), d.juntaVarios);
+  for (const d of abertos) pegar(d, "sinonimo", (k) => sinonimos(d).includes(k), d.juntaVarios);
   // Parecido só para texto livre: num campo com valores fechados, um palpite errado passaria despercebido.
   for (const d of abertos.filter((d) => !d.valores)) {
-    const palavras = [normalizarNome(d.nome), ...(SINONIMOS[normalizarNome(d.nome)] ?? [])];
+    const palavras = [normalizarNome(d.nome), ...sinonimos(d)];
     pegar(d, "parecido", (k) => palavras.some((p) => p.length > 3 && k.includes(p)));
   }
   return { origens, motivos, achados: Object.keys(motivos).length };
@@ -274,7 +278,7 @@ export function aplicarMapa(
       if (d.tipo === "lista") valor = valores.flatMap(({ v }) => (Array.isArray(v) ? v : [v])).map(comoTexto).filter(Boolean);
       else if (valores.length > 1)
         valor = valores.map(({ o, v }) => `${porCaminho.get(o)?.titulo.split(" › ").pop() ?? o}: ${comoTexto(v)}`).join("\n\n");
-      else if (valores.length) valor = comoTexto(valores[0].v);
+      else if (valores.length) valor = d.tipo === "numero" && typeof valores[0].v === "number" ? valores[0].v : comoTexto(valores[0].v);
       if (vazio(valor) && d.nome in mapa.fixos) valor = d.tipo === "lista" ? [mapa.fixos[d.nome]] : mapa.fixos[d.nome];
       if (!vazio(valor)) registro[d.nome] = valor;
     }
