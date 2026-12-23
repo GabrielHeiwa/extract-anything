@@ -95,14 +95,15 @@ test("whatsapp: autor do perfil por mensagem e sem segredo; janela inclui o inst
   db.close();
   // Cursor em 03/03 12:00 (Brasília): a janela começa exatamente em 01/03 12:00, a hora de P1.
   const r = await listar(ambiente(p.dados), "2026-03-03T15:00:00.000Z");
-  assert.deepEqual(r.itens.map((i) => i.id_externo), ["2026-03-01", "2026-03-03", "audio/P3"]);
+  // No mesmo instante, o áudio vem antes do dia dele: se o áudio falhar, o dia não é gravado.
+  assert.deepEqual(r.itens.map((i) => i.id_externo), ["2026-03-01", "audio/P3", "2026-03-03"]);
   assert.ok(r.itens[0].conteudo!.includes("- 12:00 **Um:** antes"));
-  assert.ok(r.itens[1].conteudo!.includes("- 12:00 **Dois [segredo removido]:** agora"));
-  assert.equal(r.itens[2].titulo, "Áudio time 03/03/2026 12:05, Dois [segredo removido]");
+  assert.ok(r.itens[2].conteudo!.includes("- 12:00 **Dois [segredo removido]:** agora"));
+  assert.equal(r.itens[1].titulo, "Áudio time 03/03/2026 12:05, Dois [segredo removido]");
   // Mesmo ID de mensagem em outra conversa (o apelido passou a apontar para ela): outra assinatura, sem a conversa.
   const outra = ponteComMensagens(msgs, "outro-grupo@g.us");
   const r2 = await listar(ambiente(outra.dados, { COLETOR_WHATSAPP_CONVERSAS: "time=outro-grupo@g.us" }), "2026-03-03T15:00:00.000Z");
-  const [a, b] = [r.itens[2].assinatura!, r2.itens.find((i) => i.id_externo === "audio/P3")!.assinatura!];
+  const [a, b] = [r.itens[1].assinatura!, r2.itens.find((i) => i.id_externo === "audio/P3")!.assinatura!];
   assert.notEqual(a, b);
   for (const s of [a, b]) assert.ok(!s.includes("@") && !s.includes("grupo"), s);
 });

@@ -270,7 +270,9 @@ export const coletorWhatsapp: Coletor<ConfigWhatsapp> = {
     if (lidos.cheio) {
       avisos.push(`A coleta parou em ${lim.dias} dias de conversa (teto COLETOR_WHATSAPP_DIAS_POR_COLETA): o resto entra nas próximas coletas.`);
     }
-    itens.sort((a, b) => (a.atualizado_em < b.atualizado_em ? -1 : a.atualizado_em > b.atualizado_em ? 1 : 0));
+    // No mesmo instante, o áudio vem antes do dia: se ele falhar, o dia não é gravado e o cursor não passa dele.
+    const ordem = (i: ItemColetado) => `${i.atualizado_em}${i.id_externo.startsWith("audio/") ? 0 : 1}`;
+    itens.sort((a, b) => (ordem(a) < ordem(b) ? -1 : ordem(a) > ordem(b) ? 1 : 0));
     return { itens, cursor: null, avisos };
   },
 };
