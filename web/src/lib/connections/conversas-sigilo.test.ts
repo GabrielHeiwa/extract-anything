@@ -67,8 +67,10 @@ test("envio: conversa de WhatsApp com sigilo=publico fica bloqueada, também no 
   await coletar(c.id, { env: ambiente(ponte.dados), fetch: apiDaPonte(ponte.dados).fetch });
   const s = repo.listSources(p.id)[0];
 
+  // A tela recusa sigilo=publico (conversas-saida.test.ts); aqui a decisão já está gravada, como uma anterior à trava.
   const r = await fonteApi.POST(pedido("POST", { action: "scope", escopo: { sigilo: "publico", dominio: "dev" } }), ctx(s.id));
-  assert.equal(r.status, 200);
+  assert.deepEqual([r.status, (await r.json()).problems], [400, [`escopo.sigilo: ${envio.SEM_PUBLICO_EM_CONVERSA}`]]);
+  assert.ok(repo.decideScope(s.id, { sigilo: "publico", dominio: "dev" }, "gravado antes da trava"));
   envio.avaliarEnviosDaExecucao(concluir(s.id, versao).id);
   const estado = () => dest.listSends(d.id).find((e) => e.conteudo_id === s.id)!;
   assert.deepEqual([estado().estado, estado().nota], ["bloqueado", envio.SEM_PUBLICO_EM_CONVERSA]);

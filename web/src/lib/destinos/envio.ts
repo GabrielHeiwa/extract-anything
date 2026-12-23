@@ -48,6 +48,15 @@ function vemDeConversa(source: Source) {
     .get(source.id);
 }
 
+/**
+ * Decisão manual de escopo (tela ou API): o motivo fixo para recusar sigilo=publico em conversa, ou null. Sem isso
+ * o CSV do projeto marcaria a conversa como pública; o envio confere de novo de qualquer jeito.
+ */
+export function recusaDeSigiloPublico(source: Source, escopo: Record<string, string>): string | null {
+  if (!sigiloPublico(escopo)) return null;
+  return vemDeConversa(source) ? SEM_PUBLICO_EM_CONVERSA : null;
+}
+
 /** Endereço de pull request (github.com ou GitHub próprio da empresa): dono/repo/pull/N. */
 const ENDERECO_DE_PR = /^https?:\/\/[^/?#]+\/[^/?#]+\/[^/?#]+\/pull\/\d+(?:[/?#]|$)/i;
 

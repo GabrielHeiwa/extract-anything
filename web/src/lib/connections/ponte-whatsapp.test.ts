@@ -46,7 +46,8 @@ test("whatsapp áudio: só falha definitiva da ponte pula o item; outra falha pa
   for (const definitiva of ["Mensagem não encontrada.", "Mensagem sem mídia para baixar."]) {
     await assert.rejects(pedir(definitiva), (e) => e instanceof ItemIgnorado && /Áudio de teste pulado/.test(e.message));
   }
-  for (const passageira of ["Indisponibilidade temporária.", "falha em /dados/media/a.ogg", ""]) {
+  const passageiras = ["Indisponibilidade temporária.", "falha em /dados/media/a.ogg", "", "Sessão não encontrada.", "Servidor sem mídia agora."];
+  for (const passageira of passageiras) {
     await assert.rejects(pedir(passageira), (e: Error) => {
       assert.ok(!(e instanceof ItemIgnorado), passageira);
       assert.match(e.message, /tenta de novo na próxima/);

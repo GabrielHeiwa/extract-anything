@@ -3,7 +3,7 @@ import path from "node:path";
 import { UPLOAD_DIR } from "@/lib/config";
 import { validarEscopo } from "@/lib/connections/escopo";
 import { parseJson } from "@/lib/db";
-import { avaliarEnviosDoConteudo } from "@/lib/destinos/envio";
+import { avaliarEnviosDoConteudo, recusaDeSigiloPublico } from "@/lib/destinos/envio";
 import { fail, ok, route, type Params } from "@/lib/http";
 import { scheduleRun } from "@/lib/pipeline";
 import { enqueue } from "@/lib/queue";
@@ -95,6 +95,8 @@ export const POST = route(async (req, { params }: Params<"id">) => {
     const { escopo, problemas } = validarEscopo(body.escopo, "escopo");
     if (!problemas.length && !Object.keys(escopo).length) problemas.push("escopo: pelo menos um par chave=valor");
     if (problemas.length) return fail(400, "Escopo inválido", problemas);
+    const recusa = recusaDeSigiloPublico(source, escopo);
+    if (recusa) return fail(400, "Escopo inválido", [`escopo.sigilo: ${recusa}`]);
     if (!decideScope(id, escopo, "decidido por uma pessoa na tela")) return fail(409, "Este conteúdo não está esperando escopo");
     // Com escopo, as respostas que esperavam por ele podem ir aos destinos.
     avaliarEnviosDoConteudo(id);
