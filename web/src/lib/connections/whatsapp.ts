@@ -117,19 +117,24 @@ interface Dia {
 const iso = (ts: number) => new Date(ts * 1000).toISOString();
 const duracao = (s: number | null) => (s && s > 0 ? ` de ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : "");
 
-/** Nome de quem escreveu: da agenda, do perfil ou um apelido estável. Nunca o identificador nem o telefone. */
-function autores(db: BancoDaPonte) {
+type Contato = { name: string | null; notify: string | null; verified_name: string | null } | undefined;
+
+/**
+ * Nome de quem escreveu: da agenda, do perfil da própria mensagem ou um apelido estável. Nunca o identificador nem
+ * o telefone. Resolvido por mensagem (o nome do perfil não depende de qual mensagem a janela leu primeiro) e
+ * filtrado de segredo antes de entrar em linha, título ou aviso.
+ */
+function autores(db: BancoDaPonte, env: ContextoDoColetor["env"]) {
   const contato = db.prepare("SELECT name, notify, verified_name FROM contacts WHERE jid = ? OR lid = ? LIMIT 1");
-  const cache = new Map<string, string>();
+  const contatos = new Map<string, Contato>();
   return (m: Mensagem) => {
     if (m.from_me) return "Eu";
     const chave = m.sender ?? "";
-    if (!cache.has(chave)) {
-      const c = (chave ? contato.get(chave, chave) : undefined) as Record<string, string | null> | undefined;
-      const curto = createHash("sha256").update(chave).digest("hex").slice(0, 6);
-      cache.set(chave, c?.name || m.push_name || c?.notify || c?.verified_name || `Participante ${curto}`);
-    }
-    return cache.get(chave)!;
+    if (!contatos.has(chave)) contatos.set(chave, (chave ? contato.get(chave, chave) : undefined) as Contato);
+    const c = contatos.get(chave);
+    const nome = c?.name || m.push_name || c?.notify || c?.verified_name;
+    const limpo = nome ? semSegredosNoTexto(nome, env).replace(/\s+/g, " ").trim() : "";
+    return limpo || `Participante ${createHash("sha256").update(chave).digest("hex").slice(0, 6)}`;
   };
 }
 
@@ -140,7 +145,7 @@ function lerDias(db: BancoDaPonte, conversa: string, cursor: string | null, lim:
     `SELECT id, from_me, sender, push_name, ts, text, media_type, mimetype, file_name, duration, media_path
        FROM messages WHERE chat_jid = ? AND ts >= ? ORDER BY ts, id`,
   );
-  const autorDe = autores(db);
+  const autorDe = autores(db, env);
   const dias: Dia[] = [];
   let atual = null as Dia | null;
   let cheio = false;
@@ -156,7 +161,8 @@ function lerDias(db: BancoDaPonte, conversa: string, cursor: string | null, lim:
       atual = { dia, novo: false, linhas: [], audios: [], ultimo: m.ts };
     }
     const d: Dia = atual!;
-    d.novo ||= corte === null || m.ts > corte;
+    // A janela inclui o instante exato de 48 horas antes do cursor.
+    d.novo ||= corte === null || m.ts >= corte;
     d.ultimo = m.ts;
     const autor = autorDe(m);
     const texto = m.text ? semSegredosNoTexto(m.text, env).replace(/\n/g, "\n  ") : "";
@@ -211,6 +217,7 @@ export const coletorWhatsapp: Coletor<ConfigWhatsapp> = {
     const avisos: string[] = [];
     const itens: ItemColetado[] = [];
     const base = `whatsapp:${config.conversa}`;
+    const origem = createHash("sha256").update(conversa).digest("hex").slice(0, 6);
     for (const d of lidos.dias) {
       itens.push({
         id_externo: d.dia,
@@ -249,8 +256,11 @@ export const coletorWhatsapp: Coletor<ConfigWhatsapp> = {
               return abrirNaRaiz(raiz, path.resolve(dados, caminho), titulo);
             },
           },
-          // O áudio de uma mensagem não muda: gravado uma vez, nem abre de novo.
-          assinatura: `audio:${m.id}`,
+          // O áudio de uma mensagem não muda: gravado uma vez, nem abre de novo. A assinatura liga o áudio à origem
+          // (apelido, conversa e ID): trocar a conversa da fonte, ou o que o apelido aponta no web/.env, baixa o
+          // áudio de novo mesmo com o mesmo ID. Da conversa vão só 24 bits de hash: muitos números possíveis dão o
+          // mesmo valor, então o banco não guarda nada que identifique a conversa.
+          assinatura: `audio:${config.conversa}:${origem}:${m.id}`,
           url: `${base}/audio/${m.id}`,
           tags: ["audio"],
           atualizado_em: iso(m.ts),
