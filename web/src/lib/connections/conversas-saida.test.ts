@@ -52,7 +52,7 @@ for (const erro of ["Sessão não encontrada. Reconectando.", "Servidor sem míd
   });
 }
 
-for (const tipo of ["whatsapp"] as const) {
+for (const tipo of ["whatsapp", "canal-openbot"] as const) {
   for (const apagada of [false, true]) {
     for (const sigilo of ["publico", "privado"]) {
       test(tipo + " no CSV do projeto após decisão manual, sigilo=" + sigilo + ", fonte apagada=" + apagada, async () => {
