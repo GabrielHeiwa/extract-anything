@@ -39,6 +39,13 @@ test("canal-openbot config: apelido do canal e agrupamento por dia (padrão) ou 
   }
 });
 
+test("canal-openbot fonte: sigilo=publico é recusado sem repetir dado da conversa; sigilo interno é aceito", () => {
+  const fonte = (sigilo: string) => ({ tipo: "canal-openbot", nome: "Canal", config: { canal: "time" }, escopo_padrao: { sigilo } });
+  assert.throws(() => conns.validarEntrada(fonte("publico"), false), (e: ConfigInvalida) =>
+    JSON.stringify(e.problems) === JSON.stringify(["escopo_padrao: conversa de canal não pode ter sigilo=publico"]));
+  assert.equal(conns.validarEntrada(fonte("privado"), false).tipo, "canal-openbot");
+});
+
 test("canal-openbot: sem a pasta ou com o canal fora da lista do .env (vazia por padrão), nada é lido", async () => {
   const { pasta } = exportacao({ time: MENSAGENS });
   await assert.rejects(listar({}), { message: FALTA_PASTA });
@@ -70,11 +77,40 @@ test("canal-openbot: um .md por dia, com hora, autor e texto, sem segredo", asyn
 test("canal-openbot: um .md por conversa, com data e hora em cada mensagem", async () => {
   const { env } = exportacao({ time: MENSAGENS });
   const { itens } = await listar(env, { agrupar: "conversa" });
-  assert.deepEqual(itens.map((i) => [i.id_externo, i.titulo, i.url]), [
-    ["conversa/Planejamento", "Canal time: Planejamento", "canal-openbot:time/conversa/Planejamento"],
-    ["conversa/Suporte", "Canal time: Suporte", "canal-openbot:time/conversa/Suporte"],
-  ]);
+  assert.deepEqual(itens.map((i) => i.titulo), ["Canal time: Planejamento", "Canal time: Suporte"]);
+  // O ID e o endereço levam um hash da conversa, nunca o assunto.
+  for (const i of itens) {
+    assert.match(i.id_externo, /^conversa\/[0-9a-f]{16}$/);
+    assert.equal(i.url, `canal-openbot:time/${i.id_externo}`);
+  }
   assert.match(itens[0].conteudo!, /^- 02\/03\/2026 09:15 \*\*Agente Um:\*\* Abri a tarefa\.$/m);
+});
+
+test("canal-openbot: edição que muda data ou conversa fica no grupo da primeira linha, com aviso; título abreviado por caractere", async () => {
+  const um = { id: "e1", data: "2026-03-02T12:00:00Z", texto: "v1", conversa: "Planejamento" };
+  const longa = "🟢".repeat(100);
+  const { env } = exportacao({
+    time: [linha(um), linha({ ...um, data: "2026-03-05T12:00:00Z", conversa: "Outra", texto: "v2" }), linha({ id: "e2", data: um.data, texto: "x", conversa: longa })],
+  });
+  const { itens, avisos } = await listar(env, { agrupar: "conversa" });
+  assert.deepEqual(avisos, ['1 edição(ões) no canal "time" tentaram mudar a data ou a conversa: valem as da primeira linha.']);
+  assert.equal(itens.length, 2);
+  assert.match(itens[0].conteudo!, /02\/03\/2026 09:00 \*\*Sem autor:\*\* v2$/m);
+  assert.equal(itens[1].titulo, `Canal time: ${"🟢".repeat(79)}…`);
+});
+
+test("canal-openbot: o teto vale para o que é lido; arquivo que muda durante a leitura é recusado sem o caminho", async (t) => {
+  const { pasta, env } = exportacao({ time: [linha({ id: "t1", data: "2026-03-02T12:00:00Z", texto: "x" })] });
+  const nome = path.join(pasta, "time.jsonl");
+  const fh = await fs.promises.open(nome, "r");
+  const proto = Object.getPrototypeOf(fh);
+  await fh.close();
+  const ler = proto.read;
+  t.mock.method(proto, "read", function (this: unknown, ...args: unknown[]) {
+    fs.appendFileSync(nome, linha({ id: "t2", data: "2026-03-02T12:00:00Z", texto: "y" }) + "\n");
+    return ler.apply(this, args);
+  });
+  await assert.rejects(listar(env), (e: Error) => /mudou durante a leitura/.test(e.message) && !e.message.includes(pasta));
 });
 
 test("canal-openbot: linha inválida vira um aviso só, com os números das linhas; mesmo id, vale a última", () => {
@@ -83,6 +119,13 @@ test("canal-openbot: linha inválida vira um aviso só, com os números das linh
   const { mensagens, puladas } = lerExportacao(texto);
   assert.deepEqual(puladas, [1, 2, 5]);
   assert.deepEqual(mensagens.map((m) => [m.id, m.texto]), [["b", "v2"]]);
+});
+
+test("canal-openbot: o aviso de linhas inválidas lista até 5 números", async () => {
+  const { env } = exportacao({ time: [...Array.from({ length: 7 }, () => "{"), linha({ id: "ok", data: "2026-03-02T12:00:00Z", texto: "x" })] });
+  const { itens, avisos } = await listar(env);
+  assert.equal(itens.length, 1);
+  assert.deepEqual(avisos, ['7 linha(s) da exportação do canal "time" pulada(s) por formato inválido (linhas 1, 2, 3, 4, 5…).']);
 });
 
 test("canal-openbot: exportação por link, ausente ou grande demais falha sem o caminho do disco", async () => {
@@ -96,6 +139,8 @@ test("canal-openbot: exportação por link, ausente ou grande demais falha sem o
   fs.rmSync(path.join(pasta, "time.jsonl"));
   fs.writeFileSync(path.join(pasta, "time.jsonl"), "x".repeat(2 ** 20 + 1));
   await assert.rejects(listar({ ...cfg, COLETOR_CANAL_OPENBOT_MAX_MB: "1" }), /passou do teto de 1 MB/);
+  fs.writeFileSync(path.join(pasta, "time.jsonl"), linha({ id: "t", data: "2026-03-02T12:00:00Z", texto: "x" }).padEnd(2 ** 20, " "));
+  assert.equal((await listar({ ...cfg, COLETOR_CANAL_OPENBOT_MAX_MB: "1" })).itens.length, 1);
 });
 
 test("canal-openbot coleta: dias entram; coletar de novo não duplica; mensagem editada vira nova versão", async () => {
