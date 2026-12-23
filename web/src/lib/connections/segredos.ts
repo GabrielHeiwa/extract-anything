@@ -17,11 +17,17 @@ const FORMATOS: RegExp[] = [
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
 ];
 
+/**
+ * Primeiro os valores inteiros do .env, do mais longo ao mais curto (um valor que contém outro sai inteiro); depois
+ * os formatos. Na ordem inversa, um formato trocaria só o começo de uma credencial e deixaria o resto à vista.
+ */
 export function semSegredosNoTexto(texto: string, env: Record<string, string | undefined> = {}): string {
+  const valores = Object.entries(env)
+    .filter(([k, v]) => v && v.length >= 8 && /TOKEN|KEY|SECRET|PASSWORD/i.test(k))
+    .map(([, v]) => v as string)
+    .sort((a, b) => b.length - a.length);
   let out = texto;
+  for (const v of valores) out = out.split(v).join(TROCA);
   for (const re of FORMATOS) out = out.replace(re, TROCA);
-  for (const [k, v] of Object.entries(env)) {
-    if (v && v.length >= 8 && /TOKEN|KEY|SECRET|PASSWORD/i.test(k)) out = out.split(v).join(TROCA);
-  }
   return out;
 }
