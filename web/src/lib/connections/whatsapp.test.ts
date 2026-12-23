@@ -1,3 +1,4 @@
+import Database from "better-sqlite3";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -66,7 +67,8 @@ test("whatsapp: cada dia vira um .md com hora e autor; áudio vira arquivo à pa
   assert.ok(linhas.includes("- 22:50 **Ana Exemplo:** chave [segredo removido] colada sem querer"));
   const audio = itens[0];
   assert.equal(audio.titulo, "Áudio time 02/03/2026 09:30, Bruno");
-  assert.deepEqual([audio.arquivo!.ext, audio.assinatura, audio.tags], ["ogg", "audio:M3", ["audio"]]);
+  assert.deepEqual([audio.arquivo!.ext, audio.tags], ["ogg", ["audio"]]);
+  assert.match(audio.assinatura!, /^audio:time:[0-9a-f]{6}:M3$/);
   const tudo = JSON.stringify(itens.map((i: ItemColetado) => ({ ...i, arquivo: undefined })));
   for (const proibido of [GRUPO, ANA, BRUNO, SEM_NOME, "@"]) assert.ok(!tudo.includes(proibido), proibido);
 });
@@ -79,6 +81,30 @@ test("whatsapp: com cursor, relê só a janela de 48 horas, com o dia inteiro", 
   assert.ok(r.itens[1].conteudo!.includes("09:15 **Ana Exemplo:**"));
   // Cursor em 08/03: os dias de março 2 e 3 ficam fora da janela.
   assert.deepEqual((await listar(ambiente(p.dados), "2026-03-08T13:00:00.000Z")).itens.map((i) => i.id_externo), ["2026-03-08"]);
+});
+
+test("whatsapp: autor do perfil por mensagem e sem segredo; janela inclui o instante exato; assinatura muda com a conversa", async () => {
+  const msgs: MensagemFalsa[] = [
+    { id: "P1", quando: "2026-03-01 12:00", de: SEM_NOME, texto: "antes" },
+    { id: "P2", quando: "2026-03-03 12:00", de: SEM_NOME, texto: "agora" },
+    { id: "P3", quando: "2026-03-03 12:05", de: SEM_NOME, midia: "audio" },
+  ];
+  const p = ponteComMensagens(msgs);
+  const db = new Database(path.join(p.dados, "whatsapp.db"));
+  db.prepare("UPDATE messages SET push_name = CASE id WHEN 'P1' THEN 'Um' ELSE ? END").run(`Dois\n${CHAVE_FALSA}`);
+  db.close();
+  // Cursor em 03/03 12:00 (Brasília): a janela começa exatamente em 01/03 12:00, a hora de P1.
+  const r = await listar(ambiente(p.dados), "2026-03-03T15:00:00.000Z");
+  assert.deepEqual(r.itens.map((i) => i.id_externo), ["2026-03-01", "2026-03-03", "audio/P3"]);
+  assert.ok(r.itens[0].conteudo!.includes("- 12:00 **Um:** antes"));
+  assert.ok(r.itens[1].conteudo!.includes("- 12:00 **Dois [segredo removido]:** agora"));
+  assert.equal(r.itens[2].titulo, "Áudio time 03/03/2026 12:05, Dois [segredo removido]");
+  // Mesmo ID de mensagem em outra conversa (o apelido passou a apontar para ela): outra assinatura, sem a conversa.
+  const outra = ponteComMensagens(msgs, "outro-grupo@g.us");
+  const r2 = await listar(ambiente(outra.dados, { COLETOR_WHATSAPP_CONVERSAS: "time=outro-grupo@g.us" }), "2026-03-03T15:00:00.000Z");
+  const [a, b] = [r.itens[2].assinatura!, r2.itens.find((i) => i.id_externo === "audio/P3")!.assinatura!];
+  assert.notEqual(a, b);
+  for (const s of [a, b]) assert.ok(!s.includes("@") && !s.includes("grupo"), s);
 });
 
 test("whatsapp: teto de dias por coleta corta no fim de um dia, com aviso", async () => {
@@ -109,14 +135,17 @@ test("whatsapp áudio: já baixado abre direto, sem chamar a ponte; sem arquivo,
   assert.deepEqual(api.chamadas.map((c) => [c.metodo, c.url, c.corpo]), [["POST", "http://127.0.0.1:8765/media", { chat_jid: GRUPO, id: "A2" }]]);
 });
 
-test("whatsapp áudio: erro da ponte pula o item; ponte fora do ar para a coleta; arquivo fora da mídia é recusado", async () => {
+test("whatsapp áudio: só falha definitiva da ponte pula o item; outra falha ou ponte fora do ar para a coleta; arquivo fora da mídia é recusado", async () => {
   const p = ponteComMensagens([{ id: "A2", quando: "2026-03-02 11:00", midia: "audio" }]);
   const abrir = async (opcoes: Parameters<typeof apiDaPonte>[1]) => {
     const { itens } = await listar(ambiente(p.dados), null, apiDaPonte(p.dados, opcoes).fetch);
     return itens.find((i) => i.id_externo === "audio/A2")!.arquivo!.abrir();
   };
   await assert.rejects(abrir({ erro: "Mensagem não encontrada." }), (e: Error) => e instanceof ItemIgnorado && /não tem mais essa mensagem/.test(e.message));
-  await assert.rejects(abrir({ erro: `falha em ${p.dados}` }), (e: Error) => e instanceof ItemIgnorado && !e.message.includes(p.dados));
+  await assert.rejects(
+    abrir({ erro: `falha em ${p.dados}` }),
+    (e: Error) => !(e instanceof ItemIgnorado) && /tenta de novo na próxima/.test(e.message) && !e.message.includes(p.dados),
+  );
   await assert.rejects(abrir({ foraDoAr: true }), (e: Error) => !(e instanceof ItemIgnorado) && /não respondeu em 127\.0\.0\.1:8765/.test(e.message));
   const fora = path.join(p.dados, "fora.ogg");
   fs.writeFileSync(fora, "x");

@@ -102,6 +102,8 @@ test("whatsapp coleta: teto de dias segue nas coletas seguintes sem perder dia",
   const { projectId, connectionId } = fonte();
   const deps = { env: ambiente(p.dados, { COLETOR_WHATSAPP_DIAS_POR_COLETA: "7" }), fetch: apiDaPonte(p.dados).fetch };
   assert.equal((await coletar(connectionId, deps))!.novos, 7);
-  assert.equal((await coletar(connectionId, deps))!.novos, 5);
+  // A janela inclui o instante exato de 48 horas antes do cursor (dia 05, 12:00): ela relê 3 dias e sobram 4 novos.
+  assert.equal((await coletar(connectionId, deps))!.novos, 4);
+  assert.equal((await coletar(connectionId, deps))!.novos, 1);
   assert.equal(repo.listSources(projectId).length, 12);
 });
