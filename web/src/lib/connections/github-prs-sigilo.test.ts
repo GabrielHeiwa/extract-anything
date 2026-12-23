@@ -124,11 +124,12 @@ test("envio: pull request com sigilo=publico decidido por uma pessoa fica bloque
   // Para comparar: uma página comum com o mesmo escopo sai.
   const web = repo.insertSource({ projectId: p.id, kind: "web", name: "Página", origin: "https://exemplo.test/pagina" });
   const f = enviadorFalso();
-  for (const s of [s1, s2, web]) {
-    const r = await fonteApi.POST(pedido("POST", { action: "scope", escopo: { sigilo: "publico", dominio: "dev" } }), ctx(s.id));
-    assert.equal(r.status, 200, s.name);
-    envio.avaliarEnviosDaExecucao(concluir(s.id, versao).id);
-  }
+  // A tela recusa sigilo=publico em pull request (teste da decisão manual, abaixo); aqui a decisão já está gravada,
+  // como uma anterior à trava. A página comum segue pela tela.
+  for (const s of [s1, s2]) assert.ok(repo.decideScope(s.id, { sigilo: "publico", dominio: "dev" }, "gravado antes da trava"), s.name);
+  const r = await fonteApi.POST(pedido("POST", { action: "scope", escopo: { sigilo: "publico", dominio: "dev" } }), ctx(web.id));
+  assert.equal(r.status, 200, web.name);
+  for (const s of [s1, s2, web]) envio.avaliarEnviosDaExecucao(concluir(s.id, versao).id);
   const estado = (sourceId: string) => dest.listSends(d.id).find((e) => e.conteudo_id === sourceId)!;
   for (const s of [s1, s2]) {
     assert.equal(estado(s.id).estado, "bloqueado", s.name);
@@ -154,4 +155,25 @@ test("envio: pull request com sigilo=publico decidido por uma pessoa fica bloque
   assert.equal(estado(s1.id).estado, "na_fila");
   await envio.executarEnvio(estado(s1.id).id, f.enviadores);
   assert.equal(estado(s1.id).estado, "enviado");
+});
+
+test("decisão manual: pull request com sigilo=publico é recusado com o motivo fixo, com a fonte ativa ou apagada; sigilo interno é aceito", async () => {
+  const p = repo.createProject(`Projeto ${Math.random()}`, "", schema);
+  const c = createConnection(p.id, { tipo: "github-prs", nome: "Pull requests", config: { repo: "dono/repo", labels: [], estado: "all" }, agenda_min: 60 });
+  const [p1, p2, p3] = [pr(1), pr(2, { html_url: "https://exemplo.test/revisao/2" }), pr(3)];
+  await coletar(c.id, { fetch: githubFalso([p1.issue, p2.issue, p3.issue], {}, { 1: p1.falso, 2: p2.falso, 3: p3.falso }).fetch, env });
+  const [s1, s2, s3] = [1, 2, 3].map((n) => repo.listSources(p.id).find((s) => s.name.startsWith(`dono/repo#${n} `))!);
+  const decidir = async (id: string, sigilo: string) => {
+    const r = await fonteApi.POST(pedido("POST", { action: "scope", escopo: { sigilo, dominio: "dev" } }), ctx(id));
+    return [r.status, (await r.json()).problems ?? null];
+  };
+  const recusa = [400, [`escopo.sigilo: ${envio.SEM_PUBLICO_EM_PR}`]];
+  // Fonte ativa: o segundo tem endereço fora do padrão, e só o vínculo com a fonte diz que é pull request.
+  assert.deepEqual(await decidir(s2.id, "publico"), recusa);
+  assert.deepEqual(await decidir(s3.id, "privado"), [200, null]);
+  // Fonte apagada: o endereço ainda recusa, e o item continua esperando escopo.
+  deleteConnection(c.id);
+  assert.deepEqual(await decidir(s1.id, "publico"), recusa);
+  assert.equal(repo.getSource(s1.id)!.scope_status, "needs_scope");
+  assert.deepEqual(await decidir(s1.id, "privado"), [200, null]);
 });
