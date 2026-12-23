@@ -37,6 +37,20 @@ export interface EntradaDaConexao {
   regras_escopo?: RegraDeEscopo[];
 }
 
+/**
+ * Pull request traz código, revisões e conversa: o conteúdo nunca sai com sigilo=publico. Recusa já na fonte
+ * (escopo padrão e regras); o envio confere de novo, porque uma pessoa pode decidir o escopo item a item.
+ */
+function semSigiloPublico(e: EntradaDaConexao): string[] {
+  const publico = (escopo?: Escopo) => escopo?.sigilo?.toLowerCase() === "publico";
+  const problemas: string[] = [];
+  if (publico(e.escopo_padrao)) problemas.push("escopo_padrao: conteúdo de pull request não pode ter sigilo=publico");
+  e.regras_escopo?.forEach((r, i) => {
+    if (publico(r.escopo)) problemas.push(`regras_escopo[${i + 1}] (${r.label}): conteúdo de pull request não pode ter sigilo=publico`);
+  });
+  return problemas;
+}
+
 /** Valida o corpo do POST (completo) ou do PATCH (parcial). Lança ConfigInvalida com todos os problemas. */
 export function validarEntrada(raw: unknown, parcial: boolean, tipoAtual?: TipoDeConexao, coletores: Coletores = COLETORES) {
   const body = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
@@ -75,6 +89,7 @@ export function validarEntrada(raw: unknown, parcial: boolean, tipoAtual?: TipoD
     if (!problemas.length) out.regras_escopo = regras;
   }
   const tipo = out.tipo ?? tipoAtual;
+  if (tipo === "github-prs") problems.push(...semSigiloPublico(out));
   if ((!parcial || body.config !== undefined) && tipo) {
     try {
       out.config = coletorDe(tipo, coletores).validarConfig(body.config);
@@ -301,13 +316,35 @@ export function startRun(connectionId: string, at: string) {
   return id;
 }
 
-export function finishRun(id: string, counts: { novos: number; atualizados: number; iguais: number }, error: string | null) {
+/** Avisos guardados por coleta: acima disso, o último diz quantos ficaram de fora. */
+export const MAX_AVISOS = 20;
+
+export function finishRun(
+  id: string,
+  counts: { novos: number; atualizados: number; iguais: number },
+  error: string | null,
+  avisos: string[] = [],
+) {
+  const guardados =
+    avisos.length > MAX_AVISOS
+      ? [...avisos.slice(0, MAX_AVISOS - 1), `… e mais ${avisos.length - MAX_AVISOS + 1} aviso(s)`]
+      : avisos;
   db()
     .prepare(
-      `UPDATE connection_runs SET status = ?, finished_at = ?, new_count = ?, updated_count = ?, same_count = ?, error = ?
+      `UPDATE connection_runs SET status = ?, finished_at = ?, new_count = ?, updated_count = ?, same_count = ?, error = ?,
+         warnings = ?
        WHERE id = ?`,
     )
-    .run(error ? "error" : "done", now(), counts.novos, counts.atualizados, counts.iguais, error, id);
+    .run(
+      error ? "error" : "done",
+      now(),
+      counts.novos,
+      counts.atualizados,
+      counts.iguais,
+      error,
+      guardados.length ? JSON.stringify(guardados) : null,
+      id,
+    );
 }
 
 export function listRuns(connectionId: string, limit = 20) {
@@ -325,7 +362,15 @@ export function latestItem(connectionId: string, externalId: string) {
     .get(connectionId, externalId) as ConnectionItemRow | undefined;
 }
 
-export function insertItemVersion(i: Omit<ConnectionItemRow, "id" | "superseded_at" | "created_at">, previousId?: string) {
+/** Guarda a assinatura nova de um item cujo conteúdo não mudou (ex.: arquivo tocado sem mudar nada). */
+export function updateItemSignature(id: string, signature: string | null) {
+  db().prepare("UPDATE connection_items SET signature = ? WHERE id = ?").run(signature, id);
+}
+
+export function insertItemVersion(
+  i: Omit<ConnectionItemRow, "id" | "superseded_at" | "created_at" | "signature"> & { signature?: string | null },
+  previousId?: string,
+) {
   const ts = now();
   const tx = db().transaction(() => {
     if (previousId) {
@@ -341,10 +386,24 @@ export function insertItemVersion(i: Omit<ConnectionItemRow, "id" | "superseded_
     db()
       .prepare(
         `INSERT INTO connection_items (id, connection_id, external_id, version, content_hash, source_id, run_id, title, url, tags,
-           external_updated_at, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           external_updated_at, created_at, signature)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(newId(), i.connection_id, i.external_id, i.version, i.content_hash, i.source_id, i.run_id, i.title, i.url, i.tags, i.external_updated_at, ts);
+      .run(
+        newId(),
+        i.connection_id,
+        i.external_id,
+        i.version,
+        i.content_hash,
+        i.source_id,
+        i.run_id,
+        i.title,
+        i.url,
+        i.tags,
+        i.external_updated_at,
+        ts,
+        i.signature ?? null,
+      );
   });
   tx();
 }
@@ -385,6 +444,7 @@ export function toColeta(r: ConnectionRunRow): Coleta {
     atualizados: r.updated_count,
     iguais: r.same_count,
     erro: r.error,
+    avisos: parseJson<string[]>(r.warnings, []),
   };
 }
 

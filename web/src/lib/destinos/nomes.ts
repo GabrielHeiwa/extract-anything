@@ -91,13 +91,26 @@ function base(texto: string) {
 
 const LETRA = /[\p{L}\p{N}]/u;
 
+// Texto comparável de cada nome da lista, calculado uma vez: a mesma lista filtra milhares de células.
+const ALVOS = new WeakMap<NomeProibido, string>();
+function alvoDe(n: NomeProibido) {
+  let alvo = ALVOS.get(n);
+  if (alvo === undefined) {
+    alvo = base(n.nome).texto.trim();
+    ALVOS.set(n, alvo);
+  }
+  return alvo;
+}
+
 /** Troca os nomes da lista no texto e conta quantas trocas fez. */
 export function filtrarNomes(texto: string, lista: NomeProibido[]): { texto: string; trocas: number } {
   let atual = texto;
   let trocas = 0;
-  for (const { nome, troca } of lista) {
-    const alvo = base(nome).texto.trim();
-    let b = base(atual);
+  // O texto comparável só muda quando há troca: calcula uma vez e refaz só depois de trocar.
+  let b = base(atual);
+  for (const n of lista) {
+    const { troca } = n;
+    const alvo = alvoDe(n);
     let de = b.texto.indexOf(alvo);
     while (de >= 0) {
       const ate = de + alvo.length;

@@ -19,6 +19,7 @@ function detalhe(d: CampoDoDestino) {
   if (d.juntaVarios) partes.push("junta vários campos");
   if (d.tipo === "lista") partes.push("lista");
   if (d.tipo === "data") partes.push("data AAAA-MM-DD");
+  if (d.tipo === "numero") partes.push("número");
   return partes.join(" · ");
 }
 

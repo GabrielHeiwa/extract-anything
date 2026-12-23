@@ -2,10 +2,11 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useState, useSyncExternalStore } from "react";
+import { ArquivosDoBooster } from "@/components/arquivos-do-booster";
 import { api, useJson } from "@/components/hooks";
 import { MapaDePara } from "@/components/mapa-de-para";
 import { Badge, Card, ErrorBox, formatDate, type Tone } from "@/components/ui";
-import type { EnviarQuando } from "@/lib/destinos/catalogo";
+import { TIPOS, TIPOS_DE_DESTINO, type EnviarQuando, type TipoDeDestino } from "@/lib/destinos/catalogo";
 import type { Destino, Envio, EstadoDoEnvio } from "@/lib/destinos/repo";
 
 const ESTADO: Record<EstadoDoEnvio, [Tone, string]> = {
@@ -52,7 +53,17 @@ function ResumoDosEnvios({ d }: { d: Destino }) {
   return <span className="muted text-xs">{partes.join(" · ")}</span>;
 }
 
+const DO_BOOSTER = TIPOS_DE_DESTINO.filter((t) => TIPOS[t].booster);
+
+function ajudaDoTipo(t: TipoDeDestino) {
+  const b = TIPOS[t].booster;
+  return b
+    ? `Monta um arquivo CSV ou JSON por escopo, com as colunas do modelo “${b.nome}”, para você abrir no Booster Reports. Nada é enviado para fora.`
+    : "Grava cada registro como um cartão no banco do Galileu.";
+}
+
 function NovoDestino({ projectId, onCriado, onCancel }: { projectId: string; onCriado: (d: Destino) => void; onCancel: () => void }) {
+  const [tipo, setTipo] = useState<TipoDeDestino>("galileu");
   const [nome, setNome] = useState("");
   const [quando, setQuando] = useState<EnviarQuando>("revisado");
   const [busy, setBusy] = useState(false);
@@ -63,7 +74,7 @@ function NovoDestino({ projectId, onCriado, onCancel }: { projectId: string; onC
     setBusy(true);
     setErro(null);
     try {
-      onCriado(await api<Destino>(`/api/projects/${projectId}/destinations`, "POST", { tipo: "galileu", nome, enviar_quando: quando }));
+      onCriado(await api<Destino>(`/api/projects/${projectId}/destinations`, "POST", { tipo, nome, enviar_quando: quando }));
     } catch (err) {
       setErro({ message: (err as Error).message, problems: (err as Error & { problems?: string[] }).problems });
       setBusy(false);
@@ -72,12 +83,43 @@ function NovoDestino({ projectId, onCriado, onCancel }: { projectId: string; onC
 
   return (
     <form onSubmit={criar} className="panel mb-4 grid max-w-2xl gap-4 p-4" aria-label="Novo destino">
-      <h3 className="font-semibold">Novo destino: Galileu (banco de cartões)</h3>
+      <h3 className="font-semibold">Novo destino</h3>
+      <div className="grid gap-1">
+        <label htmlFor="destino-tipo" className="text-sm font-medium">
+          Tipo
+        </label>
+        <select
+          id="destino-tipo"
+          className="input"
+          value={tipo}
+          onChange={(e) => setTipo(e.target.value as TipoDeDestino)}
+          aria-describedby="destino-tipo-ajuda"
+        >
+          <option value="galileu">{TIPOS.galileu.titulo}</option>
+          <optgroup label="Booster Reports (arquivo para baixar)">
+            {DO_BOOSTER.map((t) => (
+              <option key={t} value={t}>
+                {TIPOS[t].booster!.nome}
+              </option>
+            ))}
+          </optgroup>
+        </select>
+        <p id="destino-tipo-ajuda" className="muted text-xs">
+          {ajudaDoTipo(tipo)}
+        </p>
+      </div>
       <div className="grid gap-1">
         <label htmlFor="destino-nome" className="text-sm font-medium">
           Nome
         </label>
-        <input id="destino-nome" className="input" value={nome} onChange={(e) => setNome(e.target.value)} maxLength={120} placeholder="Cartões do projeto demo" />
+        <input
+          id="destino-nome"
+          className="input"
+          value={nome}
+          onChange={(e) => setNome(e.target.value)}
+          maxLength={120}
+          placeholder={TIPOS[tipo].booster ? "Planilha do projeto demo" : "Cartões do projeto demo"}
+        />
       </div>
       <fieldset className="grid gap-2">
         <legend className="mb-1 text-sm font-medium">Quando enviar</legend>
@@ -295,8 +337,9 @@ export default function DestinationsPage() {
         }
       >
         <p className="muted mb-4 max-w-3xl text-sm">
-          Cada destino recebe as respostas pelo mapa de/para que você conferir. O sigilo e o cliente vêm do escopo do conteúdo, nunca da resposta;
-          antes de gravar, os nomes da lista proibida são trocados no título e no resumo público.
+          Cada destino recebe as respostas pelo mapa de/para que você conferir. O sigilo e o cliente vêm do escopo do conteúdo, nunca da resposta.
+          Antes de gravar no Galileu, os nomes da lista proibida são trocados no título e no resumo público; no arquivo do Booster Reports com
+          escopo público, em todas as colunas do modelo (a coluna Escopo sai como o escopo do conteúdo).
         </p>
 
         {criando && (
@@ -328,7 +371,7 @@ export default function DestinationsPage() {
           <div className="panel flex flex-col items-start gap-3 border-dashed p-6">
             <div>
               <div className="font-semibold">Nenhum destino</div>
-              <p className="muted text-sm">Mande as respostas para um banco, como o Galileu, sem exportar CSV à mão.</p>
+              <p className="muted text-sm">Mande as respostas para o banco do Galileu ou monte a planilha de um relatório do Booster Reports, sem exportar CSV à mão.</p>
             </div>
             <button className="btn btn-primary" onClick={() => setCriando(true)}>
               Criar destino
@@ -378,6 +421,7 @@ export default function DestinationsPage() {
               void reload();
             }}
           />
+          {TIPOS[atual.tipo]?.booster && <ArquivosDoBooster key={`arquivos-${atual.id}`} d={atual} projectId={id} largo={largo} />}
           <Envios key={`envios-${atual.id}`} d={atual} projectId={id} largo={largo} />
         </>
       )}

@@ -4,6 +4,7 @@
  * Quando uma execução termina (ou a revisão acaba, o escopo é decidido, o mapa é conferido), `avaliar*` decide,
  * para cada destino do projeto, se a resposta pode sair:
  *  - conteúdo sem escopo decidido → `sem_escopo` (nunca sai sem escopo);
+ *  - conteúdo de pull request com sigilo=publico → `bloqueado` (pull request nunca sai como público);
  *  - versão do questionário sem mapa conferido → `aguardando_mapa`;
  *  - destino "depois da revisão" com resposta esperando revisão → `aguardando_revisao`;
  *  - senão → `na_fila`, e o worker envia (job `send`).
@@ -15,6 +16,7 @@ import { enqueue } from "../queue";
 import { answersForRun, getRun, getSource, getVersion, loadQuestionnaire, scopeOf } from "../repo";
 import { needsReview } from "../review";
 import type { Run, Source } from "../types";
+import { enviarAoBooster } from "./booster";
 import { TIPOS, type TipoDeDestino } from "./catalogo";
 import { EnvioBloqueado, enviarAoGalileu, type PedidoGalileu, type ResultadoGalileu } from "./galileu";
 import { aplicarMapa, camposDaResposta, validarMapa } from "./mapa";
@@ -26,11 +28,35 @@ const REAVALIA: EstadoDoEnvio[] = ["sem_escopo", "aguardando_mapa", "aguardando_
 /** Tipo da fonte no destino: de onde o registro veio. */
 export const ORIGEM = "extract-anything";
 
+export const SEM_PUBLICO_EM_PR =
+  "conteúdo de pull request não sai com sigilo=publico: decida outro sigilo (kaisen, dominio, privado ou secreto)";
+
+const sigiloPublico = (escopo: Record<string, string>) => escopo.sigilo?.trim().toLowerCase() === "publico";
+
+/** Endereço de pull request (github.com ou GitHub próprio da empresa): dono/repo/pull/N. */
+const ENDERECO_DE_PR = /^https?:\/\/[^/?#]+\/[^/?#]+\/[^/?#]+\/pull\/\d+(?:[/?#]|$)/i;
+
+/**
+ * O conteúdo veio de um pull request? Pela fonte conectada do tipo github-prs ou, se a fonte foi apagada (o vínculo
+ * some, o conteúdo fica), pelo endereço. Pull request traz código, revisões e conversa: nunca sai como público.
+ */
+function vemDePullRequest(source: Source) {
+  if (source.origin && ENDERECO_DE_PR.test(source.origin)) return true;
+  return !!db()
+    .prepare(
+      `SELECT 1 FROM connection_items ci JOIN connections c ON c.id = ci.connection_id
+       WHERE ci.source_id = ? AND c.type = 'github-prs' LIMIT 1`,
+    )
+    .get(source.id);
+}
+
 function situacao(d: DestinationRow, run: Run, source: Source): { estado: EstadoDoEnvio; nota: string | null } {
   const escopo = scopeOf(source);
   if (source.scope_status !== "resolved" || !escopo || !Object.keys(escopo).length)
     // A nota do escopo da fonte fala do CSV; aqui o que importa é o que destrava o envio.
     return { estado: "sem_escopo", nota: "decida o escopo do conteúdo para ele ser enviado" };
+  if (sigiloPublico(escopo) && vemDePullRequest(source))
+    return { estado: "bloqueado", nota: SEM_PUBLICO_EM_PR };
   if (!getMapaSalvo(d.id, run.version_id)) {
     const v = getVersion(run.version_id);
     return { estado: "aguardando_mapa", nota: `confira o mapa de/para da versão ${v?.version ?? "?"}` };
@@ -55,7 +81,7 @@ function marcar(id: string, estado: EstadoDoEnvio, extra: { nota?: string | null
 }
 
 /** É a execução concluída mais recente deste conteúdo nesta versão, e o conteúdo não foi substituído? */
-function vale(run: Run) {
+export function vale(run: Run) {
   const r = db()
     .prepare(
       `SELECT id FROM runs WHERE source_id = ? AND version_id = ? AND status = 'done'
@@ -132,12 +158,35 @@ export function tentarDeNovo(destinationId: string, sendId: string): boolean {
   return true;
 }
 
-export type Enviadores = Record<TipoDeDestino, (p: PedidoGalileu) => Promise<ResultadoGalileu>>;
+/** O que o enviador devolve. `nota` troca o texto padrão ("N registro(s) gravado(s)"). */
+export type ResultadoDoEnvio = Pick<ResultadoGalileu, "ids" | "trocas"> & { nota?: string };
+export type Enviadores = Record<TipoDeDestino, (p: PedidoGalileu) => Promise<ResultadoDoEnvio>>;
 
-const ENVIADORES: Enviadores = { galileu: (p) => enviarAoGalileu(p) };
+const paraOBooster = (tipo: TipoDeDestino) => (p: PedidoGalileu) => enviarAoBooster(p, TIPOS[tipo].campos);
 
-/** Job `send`: confere de novo, monta os registros pelo mapa e grava no destino. */
-export async function executarEnvio(sendId: string, enviadores: Enviadores = ENVIADORES) {
+const ENVIADORES: Enviadores = {
+  galileu: (p) => enviarAoGalileu(p),
+  "booster-romaneio": paraOBooster("booster-romaneio"),
+  "booster-contracheque": paraOBooster("booster-contracheque"),
+  "booster-vendas": paraOBooster("booster-vendas"),
+  "booster-resumo": paraOBooster("booster-resumo"),
+};
+
+/** As respostas de uma execução, por pergunta (só as respondidas), como o mapa lê. */
+export function respostaDaExecucao(runId: string): Record<string, unknown> {
+  return Object.fromEntries(
+    answersForRun(runId)
+      .filter((a) => a.status === "answered")
+      .map((a) => [a.question_key, parseJson<unknown>(a.value, null)]),
+  );
+}
+
+/**
+ * Job `send`: confere de novo, monta os registros pelo mapa e grava no destino. Os testes trocam só os
+ * enviadores que usam; os outros tipos seguem com o de verdade.
+ */
+export async function executarEnvio(sendId: string, trocados: Partial<Enviadores> = {}) {
+  const enviadores: Enviadores = { ...ENVIADORES, ...trocados };
   const s = db().prepare("SELECT * FROM destination_sends WHERE id = ?").get(sendId) as SendRow | undefined;
   if (!s || (s.status !== "na_fila" && s.status !== "erro")) return;
   const d = getDestinationRow(s.destination_id);
@@ -151,11 +200,7 @@ export async function executarEnvio(sendId: string, enviadores: Enviadores = ENV
   const campos = camposDaResposta(loadQuestionnaire(getVersion(run.version_id)!));
   const mapa = getMapaSalvo(d.id, run.version_id)!.mapa;
   // A API só salva mapa válido; confere de novo porque o banco local pode ter sido mexido por fora.
-  const resposta = Object.fromEntries(
-    answersForRun(run.id)
-      .filter((a) => a.status === "answered")
-      .map((a) => [a.question_key, parseJson<unknown>(a.value, null)]),
-  );
+  const resposta = respostaDaExecucao(run.id);
   let registros: ReturnType<typeof aplicarMapa>;
   try {
     const problemas = validarMapa(TIPOS[d.type].campos, campos, mapa);
@@ -171,7 +216,7 @@ export async function executarEnvio(sendId: string, enviadores: Enviadores = ENV
       escopo: scopeOf(source)!,
       fonte: { id: source.id, nome: source.name, origem: source.origin, tipo: ORIGEM },
     });
-    const partes = [registros.length ? `${r.ids.length} registro(s) gravado(s)` : "nenhum registro na resposta"];
+    const partes = [!registros.length ? "nenhum registro na resposta" : (r.nota ?? `${r.ids.length} registro(s) gravado(s)`)];
     if (r.trocas) partes.push(`${r.trocas} nome(s) trocado(s)`);
     marcar(s.id, "enviado", { nota: partes.join("; "), registros: registros.length, ids: r.ids, enviado: true });
   } catch (err) {
