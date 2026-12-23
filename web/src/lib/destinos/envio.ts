@@ -49,11 +49,12 @@ function vemDeConversa(source: Source) {
 }
 
 /**
- * Decisão manual de escopo (tela ou API): o motivo fixo para recusar sigilo=publico em conversa, ou null. Sem isso
- * o CSV do projeto marcaria a conversa como pública; o envio confere de novo de qualquer jeito.
+ * Decisão manual de escopo (tela ou API): o motivo fixo para recusar sigilo=publico em pull request ou conversa, ou
+ * null. Sem isso o CSV do projeto marcaria o item como público; o envio confere de novo de qualquer jeito.
  */
 export function recusaDeSigiloPublico(source: Source, escopo: Record<string, string>): string | null {
   if (!sigiloPublico(escopo)) return null;
+  if (vemDePullRequest(source)) return SEM_PUBLICO_EM_PR;
   return vemDeConversa(source) ? SEM_PUBLICO_EM_CONVERSA : null;
 }
 
