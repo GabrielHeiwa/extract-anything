@@ -7,9 +7,11 @@
  */
 import { formatarEscopo } from "./connections/escopo";
 import { tableData } from "./dashboard";
+import { neutralizarFormula } from "./formula";
 
 const cell = (v: unknown) => {
-  const s = v === null || v === undefined ? "" : typeof v === "object" ? JSON.stringify(v) : String(v);
+  // Fórmula ("=", "+", "-", "@", tab ou CR no começo) sai neutralizada: o CSV é aberto direto no Excel.
+  const s = neutralizarFormula(v === null || v === undefined ? "" : typeof v === "object" ? JSON.stringify(v) : String(v));
   return /[";\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 

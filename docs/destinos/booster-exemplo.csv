@@ -1,0 +1,6 @@
+﻿Vendedor;Data;Cliente;Produto;Região;Quantidade;Valor;Escopo
+Ana Exemplo;02/12/2026;Mercado Aurora;Café em grãos 1 kg;Sul;24;1533,6;cliente=acme, projeto=demo
+Ana Exemplo;03/12/2026;Padaria Trigo Bom;Farinha especial 5 kg;Sul;40;1196;cliente=acme, projeto=demo
+Bruno Modelo;04/12/2026;Empório Paulista;Café em grãos 1 kg;Sudeste;80;5112;cliente=acme, projeto=demo
+Carla Amostra;08/12/2026;Empório Paulista;Chocolate 70%;Sudeste;90;1701;cliente=acme, projeto=demo
+Carla Amostra;11/12/2026;"Mercado do Porto; Centro";"Azeite ""extra"" 500 ml";Nordeste;36;1436,4;cliente=acme, projeto=demo

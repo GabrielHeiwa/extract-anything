@@ -258,7 +258,10 @@ Firmes no contorno, discretos no preenchimento.
 - **Ordem das abas:** Conteúdos, Questionário, Dashboard, Fontes conectadas, Destinos.
 
 ### Destinos (mapa de/para e envios)
-Três cartões empilhados: a lista de destinos, o mapa de/para do destino escolhido e o registro de envios.
+Três cartões empilhados: a lista de destinos, o mapa de/para do destino escolhido e o registro de envios. Destino
+do Booster Reports ganha um quarto cartão, Arquivos, entre o mapa e os envios.
+- **Novo destino:** seletor Tipo com Galileu e um grupo “Booster Reports (arquivo para baixar)” com os modelos;
+  uma linha de 12px em texto secundário diz o que o tipo faz.
 - **Lista:** o destino escolhido é um botão com contorno índigo (`aria-pressed`), seguido de um badge de estado
   (verde “ativo”, âmbar “mapa a conferir”, cinza “pausado”) e de uma linha de 12px com tipo e contagem de envios.
   “Quando enviar”, Pausar e Excluir ficam à direita no computador e embaixo no celular.
@@ -271,6 +274,17 @@ Três cartões empilhados: a lista de destinos, o mapa de/para do destino escolh
 - **Envios:** tabela no computador e lista no celular. Estado em badge: azul “na fila”, verde “enviado”,
   âmbar para o que espera alguém (sem escopo, esperando o mapa, esperando revisão), vermelho para bloqueado e
   erro. O detalhe diz o que destrava o envio; só o erro oferece “Tentar de novo”.
+- **Arquivos (Booster Reports):** um arquivo por escopo, em tabela no computador e lista no celular. O escopo em
+  peso 500; se for público, uma linha de 12px em texto secundário dizendo que os nomes da lista saem trocados
+  (sem badge: não é estado; o número de trocas vai só no download, porque o resumo só conta).
+  Contagem de registros e conteúdos em números tabulares. “Baixar CSV” e “Baixar JSON” são links com estilo de
+  botão secundário, como Exportar CSV. A coluna Detalhe só aparece quando algum arquivo tem aviso: bloqueio em
+  vermelho falha (sigilo escrito de outro jeito, ou público com cliente ou com nome da lista no escopo),
+  passar do limite de linhas do Booster em âmbar.
+  Conteúdo que ficou fora vira uma linha âmbar de 12px com o link “Decidir o escopo”; conteúdo com extração nova
+  ainda não enviada vira outra linha âmbar de 12px que manda olhar Envios. O texto do cartão diz qual modelo
+  abrir no Booster. O cartão fica em `components/arquivos-do-booster.tsx`.
+- **Mapa, campo numérico:** o detalhe do campo diz “número”, como já diz “lista” e “data AAAA-MM-DD”.
 
 ### Escopo em Fontes conectadas
 As regras ficam junto da edição da fonte, com o padrão acima dos pares de rótulo e escopo.
