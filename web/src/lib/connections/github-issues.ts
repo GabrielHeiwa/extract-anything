@@ -65,6 +65,16 @@ export function validarConfigGithubIssues(raw: unknown): ConfigGithubIssues {
   return { repo, labels: (labels as string[]).map((l) => l.trim()), estado: estado as ConfigGithubIssues["estado"] };
 }
 
+/** Resposta de erro do GitHub, com o status (quem chama decide se pula o item ou para a coleta). */
+export class ErroDoGithub extends Error {
+  constructor(
+    public status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
 function mensagemDeErro(status: number, caminho: string, detalhe: string) {
   const dica =
     status === 401
@@ -90,7 +100,7 @@ function proximaPagina(link: string | null, base: string): string | null {
   return null;
 }
 
-async function paginas<T>(ctx: ContextoDoColetor, token: string, caminho: string, limite = Infinity): Promise<T[]> {
+export async function paginas<T>(ctx: ContextoDoColetor, token: string, caminho: string, limite = Infinity): Promise<T[]> {
   const out: T[] = [];
   const base = baseDaApi(ctx.env);
   let url: string | null = `${base}${caminho}`;
@@ -111,15 +121,17 @@ async function paginas<T>(ctx: ContextoDoColetor, token: string, caminho: string
         const body = (await res.json()) as { message?: string };
         if (body.message) detalhe = body.message;
       } catch {}
-      throw new Error(mensagemDeErro(res.status, rotulo, detalhe));
+      throw new ErroDoGithub(res.status, mensagemDeErro(res.status, rotulo, detalhe));
     }
-    out.push(...((await res.json()) as T[]));
+    // Rota de um item só (ex.: um pull request) devolve um objeto: vira uma lista de um.
+    const corpo = (await res.json()) as T[] | T;
+    out.push(...(Array.isArray(corpo) ? corpo : [corpo]));
     url = proximaPagina(res.headers.get("link"), base);
   }
   return out.slice(0, limite);
 }
 
-const nomeDaLabel = (l: GhLabel | string) => (typeof l === "string" ? l : l.name);
+export const nomeDaLabel = (l: GhLabel | string) => (typeof l === "string" ? l : l.name);
 
 /** Markdown determinístico da issue: o mesmo conteúdo sempre gera o mesmo hash (base da idempotência). */
 export function issueEmMarkdown(repo: string, issue: GhIssue, comentarios: GhComment[]): string {

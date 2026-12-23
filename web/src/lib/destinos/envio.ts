@@ -4,6 +4,7 @@
  * Quando uma execução termina (ou a revisão acaba, o escopo é decidido, o mapa é conferido), `avaliar*` decide,
  * para cada destino do projeto, se a resposta pode sair:
  *  - conteúdo sem escopo decidido → `sem_escopo` (nunca sai sem escopo);
+ *  - conteúdo de pull request com sigilo=publico → `bloqueado` (pull request nunca sai como público);
  *  - versão do questionário sem mapa conferido → `aguardando_mapa`;
  *  - destino "depois da revisão" com resposta esperando revisão → `aguardando_revisao`;
  *  - senão → `na_fila`, e o worker envia (job `send`).
@@ -27,11 +28,35 @@ const REAVALIA: EstadoDoEnvio[] = ["sem_escopo", "aguardando_mapa", "aguardando_
 /** Tipo da fonte no destino: de onde o registro veio. */
 export const ORIGEM = "extract-anything";
 
+export const SEM_PUBLICO_EM_PR =
+  "conteúdo de pull request não sai com sigilo=publico: decida outro sigilo (kaisen, dominio, privado ou secreto)";
+
+const sigiloPublico = (escopo: Record<string, string>) => escopo.sigilo?.trim().toLowerCase() === "publico";
+
+/** Endereço de pull request (github.com ou GitHub próprio da empresa): dono/repo/pull/N. */
+const ENDERECO_DE_PR = /^https?:\/\/[^/?#]+\/[^/?#]+\/[^/?#]+\/pull\/\d+(?:[/?#]|$)/i;
+
+/**
+ * O conteúdo veio de um pull request? Pela fonte conectada do tipo github-prs ou, se a fonte foi apagada (o vínculo
+ * some, o conteúdo fica), pelo endereço. Pull request traz código, revisões e conversa: nunca sai como público.
+ */
+function vemDePullRequest(source: Source) {
+  if (source.origin && ENDERECO_DE_PR.test(source.origin)) return true;
+  return !!db()
+    .prepare(
+      `SELECT 1 FROM connection_items ci JOIN connections c ON c.id = ci.connection_id
+       WHERE ci.source_id = ? AND c.type = 'github-prs' LIMIT 1`,
+    )
+    .get(source.id);
+}
+
 function situacao(d: DestinationRow, run: Run, source: Source): { estado: EstadoDoEnvio; nota: string | null } {
   const escopo = scopeOf(source);
   if (source.scope_status !== "resolved" || !escopo || !Object.keys(escopo).length)
     // A nota do escopo da fonte fala do CSV; aqui o que importa é o que destrava o envio.
     return { estado: "sem_escopo", nota: "decida o escopo do conteúdo para ele ser enviado" };
+  if (sigiloPublico(escopo) && vemDePullRequest(source))
+    return { estado: "bloqueado", nota: SEM_PUBLICO_EM_PR };
   if (!getMapaSalvo(d.id, run.version_id)) {
     const v = getVersion(run.version_id);
     return { estado: "aguardando_mapa", nota: `confira o mapa de/para da versão ${v?.version ?? "?"}` };

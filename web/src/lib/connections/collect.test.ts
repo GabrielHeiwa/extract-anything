@@ -3,14 +3,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { githubFalso, issue } from "./github-fake";
+import { githubFalso, issue, pr } from "./github-fake";
 
 // Banco temporário: DATA_DIR precisa existir antes de lib/config ser carregado.
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "ea-coleta-"));
 const { db } = await import("../db");
 const { createProject, listSources, getSource } = await import("../repo");
 const { coletar } = await import("./collect");
-const { createConnection, getConnectionRow, listItems, toConexao, validarEntrada } = await import("./repo");
+const { createConnection, finishRun, getConnectionRow, listItems, listRuns, MAX_AVISOS, startRun, toConexao, validarEntrada } = await import("./repo");
 const { ConfigInvalida } = await import("./types");
 
 const TOKEN = "token-de-teste-123";
@@ -136,13 +136,94 @@ test("sem token: a coleta falha com a mensagem para a tela", async () => {
   assert.equal(toConexao(getConnectionRow(connectionId)!).ultima_coleta!.erro, r!.erro);
 });
 
+test("avisos: o que a coleta pulou fica gravado sem o token, e a fonte não entra em estado de erro", async () => {
+  const p = createProject(`Projeto ${Math.random()}`);
+  const { id: connectionId } = createConnection(p.id, {
+    tipo: "github-prs",
+    nome: "Pull requests",
+    config: { repo: "dono/repo", labels: [], estado: "all" },
+    agenda_min: 60,
+  });
+  const [p1, p2] = [pr(1), pr(2)];
+  const gh = githubFalso([p1.issue, p2.issue], {}, { 1: p1.falso, 2: p2.falso });
+  gh.erroEm = { "/repos/dono/repo/pulls/1/files": { status: 422, message: `Falhou com ${TOKEN}` } };
+  const r = await coletar(connectionId, { fetch: gh.fetch, env });
+
+  assert.equal(r!.erro, null);
+  assert.equal(r!.novos, 1);
+  assert.equal(r!.avisos.length, 1);
+  assert.match(r!.avisos[0], /^Pull request #1 pulado: GitHub respondeu 422/);
+  assert.ok(!r!.avisos[0].includes(TOKEN), "token mascarado");
+  const conexao = toConexao(getConnectionRow(connectionId)!);
+  assert.notEqual(conexao.estado, "erro");
+  assert.equal(conexao.ultima_coleta!.ok, true);
+  assert.deepEqual(conexao.ultima_coleta!.avisos, r!.avisos);
+  assert.equal(listSources(p.id).length, 1);
+});
+
+test("falha passageira do GitHub (502) no detalhe de um PR: a coleta para com erro e o PR entra na seguinte", async () => {
+  const p = createProject(`Projeto ${Math.random()}`);
+  const { id: connectionId } = createConnection(p.id, {
+    tipo: "github-prs",
+    nome: "Pull requests",
+    config: { repo: "dono/repo", labels: [], estado: "all" },
+    agenda_min: 60,
+  });
+  const prs = [1, 2, 3].map((n) => pr(n, {}, { updated_at: `2026-12-0${n}T10:00:00Z` }));
+  const gh = githubFalso(prs.map((x) => x.issue), {}, Object.fromEntries(prs.map((x) => [x.issue.number, x.falso])));
+  gh.erroEm = { "/repos/dono/repo/pulls/2": { status: 502, message: `Bad Gateway ${TOKEN}` } };
+  const r1 = await coletar(connectionId, { fetch: gh.fetch, env });
+
+  // Nada some em silêncio: a coleta falha à vista, sem o token, e o cursor não passa do PR 2.
+  assert.match(r1!.erro!, /GitHub respondeu 502 em \/repos\/dono\/repo\/pulls\/2/);
+  assert.ok(!r1!.erro!.includes(TOKEN), "token mascarado");
+  assert.equal(toConexao(getConnectionRow(connectionId)!).estado, "erro");
+  assert.equal(getConnectionRow(connectionId)!.cursor, null);
+
+  gh.erroEm = {};
+  const r2 = await coletar(connectionId, { fetch: gh.fetch, env });
+  assert.equal(r2!.erro, null);
+  assert.deepEqual(r2!.avisos, []);
+  assert.deepEqual(
+    listSources(p.id).map((s) => s.name).sort(),
+    ["dono/repo#1 PR 1", "dono/repo#2 PR 2", "dono/repo#3 PR 3"],
+  );
+  assert.notEqual(toConexao(getConnectionRow(connectionId)!).estado, "erro");
+});
+
+test("avisos: guarda no máximo MAX_AVISOS por coleta e diz quantos ficaram de fora", () => {
+  const { connectionId } = novaFonte();
+  const zero = { novos: 0, atualizados: 0, iguais: 0 };
+  const muitos = startRun(connectionId, new Date().toISOString());
+  finishRun(muitos, zero, null, Array.from({ length: MAX_AVISOS + 5 }, (_, i) => `aviso ${i}`));
+  const nenhum = startRun(connectionId, new Date(Date.now() + 1000).toISOString());
+  finishRun(nenhum, zero, null);
+  const [semAviso, comAvisos] = listRuns(connectionId).map((r) => ({ id: r.id, warnings: r.warnings }));
+  assert.equal(semAviso.id, nenhum);
+  assert.equal(semAviso.warnings, null);
+  const guardados = JSON.parse(comAvisos.warnings!) as string[];
+  assert.equal(guardados.length, MAX_AVISOS);
+  assert.equal(guardados.at(-2), `aviso ${MAX_AVISOS - 2}`);
+  assert.equal(guardados.at(-1), "… e mais 6 aviso(s)");
+});
+
+test("avisos: o teto é de 20 por coleta, para a tela não virar uma lista sem fim", () => {
+  assert.equal(MAX_AVISOS, 20);
+  const { connectionId } = novaFonte();
+  const run = startRun(connectionId, new Date(Date.now() + 5000).toISOString());
+  finishRun(run, { novos: 0, atualizados: 0, iguais: 0 }, null, Array.from({ length: 500 }, (_, i) => `aviso ${i}`));
+  const guardados = JSON.parse(listRuns(connectionId).find((r) => r.id === run)!.warnings!) as string[];
+  assert.equal(guardados.length, 20);
+  assert.equal(guardados.at(-1), "… e mais 481 aviso(s)");
+});
+
 test("validarEntrada: POST completo e PATCH parcial", () => {
   assert.throws(
     () => validarEntrada({ tipo: "github-issues", nome: "", config: { repo: "x" }, agenda_min: 1 }, false),
     (err: unknown) => err instanceof ConfigInvalida && err.problems.length === 3,
   );
   assert.throws(
-    () => validarEntrada({ tipo: "pasta", nome: "x", config: {} }, false),
+    () => validarEntrada({ tipo: "url", nome: "x", config: {} }, false),
     (err: unknown) => err instanceof ConfigInvalida && /ainda não tem coletor/.test(err.problems[0]),
   );
   const e = validarEntrada({ nome: "Novo nome", pausada: true }, true, "github-issues");
