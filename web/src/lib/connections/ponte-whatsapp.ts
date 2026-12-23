@@ -43,11 +43,12 @@ export class RotaRecusada extends Error {}
 
 /**
  * Falhas definitivas que a ponte devolve (500 com um destes textos): a mensagem não existe mais ou não tem mais
- * mídia. Só essas pulam o áudio. O texto da ponte não vai para a tela, só o motivo fixo.
+ * mídia. Só essas pulam o áudio, e só com o texto exato da ponte: outra falha que cite "não encontrada" ou
+ * "sem mídia" (sessão caída, servidor ocupado) é passageira. O texto da ponte não vai para a tela, só o motivo fixo.
  */
 const DEFINITIVAS: [RegExp, string][] = [
-  [/não encontrada/i, "a ponte não tem mais essa mensagem"],
-  [/sem mídia/i, "a mensagem não tem mais os dados para baixar o áudio"],
+  [/^Mensagem não encontrada\.$/, "a ponte não tem mais essa mensagem"],
+  [/^Mensagem sem mídia\b/, "a mensagem não tem mais os dados para baixar o áudio"],
 ];
 
 /**
