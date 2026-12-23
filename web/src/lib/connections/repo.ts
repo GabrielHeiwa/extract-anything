@@ -38,15 +38,25 @@ export interface EntradaDaConexao {
 }
 
 /**
- * Pull request traz código, revisões e conversa: o conteúdo nunca sai com sigilo=publico. Recusa já na fonte
- * (escopo padrão e regras); o envio confere de novo, porque uma pessoa pode decidir o escopo item a item.
+ * Tipos cujo conteúdo nunca sai com sigilo=publico. Pull request traz código, revisões e conversa; WhatsApp e
+ * canal trazem conversa de pessoas. O motivo da recusa nunca repete dado da conversa.
  */
-function semSigiloPublico(e: EntradaDaConexao): string[] {
+const NUNCA_PUBLICO: Partial<Record<TipoDeConexao, string>> = {
+  "github-prs": "conteúdo de pull request",
+  whatsapp: "conversa de WhatsApp",
+  "canal-openbot": "conversa de canal",
+};
+
+/**
+ * Recusa sigilo=publico já na fonte (escopo padrão e regras); o envio confere de novo, porque uma pessoa pode
+ * decidir o escopo item a item.
+ */
+function semSigiloPublico(e: EntradaDaConexao, oQue: string): string[] {
   const publico = (escopo?: Escopo) => escopo?.sigilo?.toLowerCase() === "publico";
   const problemas: string[] = [];
-  if (publico(e.escopo_padrao)) problemas.push("escopo_padrao: conteúdo de pull request não pode ter sigilo=publico");
+  if (publico(e.escopo_padrao)) problemas.push(`escopo_padrao: ${oQue} não pode ter sigilo=publico`);
   e.regras_escopo?.forEach((r, i) => {
-    if (publico(r.escopo)) problemas.push(`regras_escopo[${i + 1}] (${r.label}): conteúdo de pull request não pode ter sigilo=publico`);
+    if (publico(r.escopo)) problemas.push(`regras_escopo[${i + 1}] (${r.label}): ${oQue} não pode ter sigilo=publico`);
   });
   return problemas;
 }
@@ -89,7 +99,8 @@ export function validarEntrada(raw: unknown, parcial: boolean, tipoAtual?: TipoD
     if (!problemas.length) out.regras_escopo = regras;
   }
   const tipo = out.tipo ?? tipoAtual;
-  if (tipo === "github-prs") problems.push(...semSigiloPublico(out));
+  const nuncaPublico = tipo && NUNCA_PUBLICO[tipo];
+  if (nuncaPublico) problems.push(...semSigiloPublico(out, nuncaPublico));
   if ((!parcial || body.config !== undefined) && tipo) {
     try {
       out.config = coletorDe(tipo, coletores).validarConfig(body.config);

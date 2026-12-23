@@ -4,7 +4,8 @@
  * Quando uma execução termina (ou a revisão acaba, o escopo é decidido, o mapa é conferido), `avaliar*` decide,
  * para cada destino do projeto, se a resposta pode sair:
  *  - conteúdo sem escopo decidido → `sem_escopo` (nunca sai sem escopo);
- *  - conteúdo de pull request com sigilo=publico → `bloqueado` (pull request nunca sai como público);
+ *  - conteúdo de pull request ou de conversa (WhatsApp, canal) com sigilo=publico → `bloqueado` (nunca sai como
+ *    público);
  *  - versão do questionário sem mapa conferido → `aguardando_mapa`;
  *  - destino "depois da revisão" com resposta esperando revisão → `aguardando_revisao`;
  *  - senão → `na_fila`, e o worker envia (job `send`).
@@ -29,9 +30,33 @@ const REAVALIA: EstadoDoEnvio[] = ["sem_escopo", "aguardando_mapa", "aguardando_
 export const ORIGEM = "extract-anything";
 
 export const SEM_PUBLICO_EM_PR =
-  "conteúdo de pull request não sai com sigilo=publico: decida outro sigilo (kaisen, dominio, privado ou secreto)";
+  "conteúdo de pull request não sai com sigilo=publico: decida um sigilo interno (dominio, privado ou secreto, por exemplo)";
+
+export const SEM_PUBLICO_EM_CONVERSA =
+  "conversa de WhatsApp ou de canal não sai com sigilo=publico: decida um sigilo interno (dominio, privado ou secreto, por exemplo)";
 
 const sigiloPublico = (escopo: Record<string, string>) => escopo.sigilo?.trim().toLowerCase() === "publico";
+
+/** Conteúdo de conversa (WhatsApp ou canal): pela fonte conectada ou, se ela foi apagada, pelo endereço do item. */
+function vemDeConversa(source: Source) {
+  if (source.origin && /^(?:whatsapp|canal-openbot):/i.test(source.origin)) return true;
+  return !!db()
+    .prepare(
+      `SELECT 1 FROM connection_items ci JOIN connections c ON c.id = ci.connection_id
+       WHERE ci.source_id = ? AND c.type IN ('whatsapp', 'canal-openbot') LIMIT 1`,
+    )
+    .get(source.id);
+}
+
+/**
+ * Decisão manual de escopo (tela ou API): o motivo fixo para recusar sigilo=publico em pull request ou conversa, ou
+ * null. Sem isso o CSV do projeto marcaria o item como público; o envio confere de novo de qualquer jeito.
+ */
+export function recusaDeSigiloPublico(source: Source, escopo: Record<string, string>): string | null {
+  if (!sigiloPublico(escopo)) return null;
+  if (vemDePullRequest(source)) return SEM_PUBLICO_EM_PR;
+  return vemDeConversa(source) ? SEM_PUBLICO_EM_CONVERSA : null;
+}
 
 /** Endereço de pull request (github.com ou GitHub próprio da empresa): dono/repo/pull/N. */
 const ENDERECO_DE_PR = /^https?:\/\/[^/?#]+\/[^/?#]+\/[^/?#]+\/pull\/\d+(?:[/?#]|$)/i;
@@ -57,6 +82,8 @@ function situacao(d: DestinationRow, run: Run, source: Source): { estado: Estado
     return { estado: "sem_escopo", nota: "decida o escopo do conteúdo para ele ser enviado" };
   if (sigiloPublico(escopo) && vemDePullRequest(source))
     return { estado: "bloqueado", nota: SEM_PUBLICO_EM_PR };
+  if (sigiloPublico(escopo) && vemDeConversa(source))
+    return { estado: "bloqueado", nota: SEM_PUBLICO_EM_CONVERSA };
   if (!getMapaSalvo(d.id, run.version_id)) {
     const v = getVersion(run.version_id);
     return { estado: "aguardando_mapa", nota: `confira o mapa de/para da versão ${v?.version ?? "?"}` };
