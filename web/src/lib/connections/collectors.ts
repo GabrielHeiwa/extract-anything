@@ -1,4 +1,5 @@
 /** Registro dos coletores por tipo. Um coletor novo entra aqui e passa a valer na API e na agenda. */
+import { coletorCanalOpenbot } from "./canal-openbot";
 import { coletorGithubIssues } from "./github-issues";
 import { coletorGithubPrs } from "./github-prs";
 import { coletorPasta } from "./pasta";
@@ -12,6 +13,7 @@ export const COLETORES: Coletores = {
   "github-prs": coletorGithubPrs as Coletor<unknown>,
   pasta: coletorPasta as Coletor<unknown>,
   whatsapp: coletorWhatsapp as Coletor<unknown>,
+  "canal-openbot": coletorCanalOpenbot as Coletor<unknown>,
 };
 
 export function coletorDe(tipo: string, coletores: Coletores = COLETORES): Coletor<unknown> {
