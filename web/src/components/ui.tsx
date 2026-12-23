@@ -67,7 +67,7 @@ export function Card({ title, actions, children, className = "" }: { title?: Rea
   return (
     <section className={`panel p-4 ${className}`}>
       {(title || actions) && (
-        <div className="mb-3 flex items-center justify-between gap-2">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           {title && <h2 className="font-semibold">{title}</h2>}
           {actions}
         </div>
